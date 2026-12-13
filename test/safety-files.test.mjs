@@ -47,7 +47,11 @@ async function fixture(t, ids = [A], events = [], overrides = {}) {
     sessionPersistence: { list: async () => ids.map((id) => ({ header: { id, cwd: workspace } })) },
     agents: { get: () => state.running ? { status: 'running' } : undefined },
     fs: { processPathFromHostPath: (path) => path, resolve: async (path) => resolve(path), processPath: (path) => path },
-    sessionController: { workspaceDesktop: () => ({ available: true }), async openWorkspacePath(options, signal) { assert.ok(signal instanceof AbortSignal, 'host desktop API requires a caller signal'); opens.push(options); } },
+    desktopFiles: {
+      canOpen: () => true,
+      hostDesktop: () => ({ name: 'fixture', available: true, fileManager: 'finder' }),
+      async open(options, signal) { assert.ok(signal instanceof AbortSignal, 'desktopFiles.open requires a caller signal'); opens.push(options); return { opened: true }; },
+    },
     ...overrides,
   };
   const manager = createManager({ get: (name) => services[name] }, { lockFile: async () => {} });
