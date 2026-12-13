@@ -286,7 +286,7 @@ test('config root overrides drive the categorized layout and migration source', 
   await fs.writeFile(join(legacy, 'settings.json'), JSON.stringify({ version: 1, trashRetentionDays: 7 }));
   const customState = join(home, 'custom-state');
   const ctx = { get: (name) => (name === 'dshHomePath' ? () => home : undefined) };
-  const manager = createManager(ctx, { lockFile: async () => {}, stateRoot: customState });
+  const manager = createManager(ctx, { lockFile: async () => {}, config: { stateRoot: customState } });
   await manager.ready;
   assert.equal(manager.migration.status, 'complete');
   assert.equal(await fs.lstat(join(customState, 'settings.json')).then(() => true, () => false), true);

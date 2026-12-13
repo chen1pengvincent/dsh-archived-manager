@@ -361,6 +361,24 @@ test('open-folder revalidates recorded identity; only files are revealed and onl
   assert.equal(f.opens.length, 0);
 });
 
+test('desktopFiles unavailable or denied paths keep status copy and refuse to open', async (t) => {
+  const f = await fixture(t);
+  const file = join(f.workspace, 'denied.txt'); await fs.writeFile(file, 'data');
+  const header = { type: 'session', version: 4, id: A, createdAt: 1, isSeeded: false, delegationDepth: 0, cwd: f.workspace };
+  const presented = { seq: 0, time: 1, type: 'deliverables/presented', data: { files: [{ path: file }] } };
+  await fs.writeFile(join(f.dir(), 'session.v4.jsonl.zstd'), Buffer.concat([zstdCompressSync(JSON.stringify(header) + '\n'), zstdCompressSync(JSON.stringify(presented) + '\n')]));
+  f.services.desktopFiles.canOpen = () => false;
+  let report = await f.manager.files({ id: A });
+  assert.equal(report.files[0].status, 'desktop-unavailable');
+  assert.equal(report.files[0].canOpen, false);
+  await assert.rejects(() => f.manager.openFolder({ id: A, path: file }), { code: 'desktop-unavailable' });
+  // A caller-side native refusal surfaces as the route error, never as success.
+  f.services.desktopFiles.canOpen = () => true;
+  f.services.desktopFiles.open = async () => { throw Object.assign(new Error('denied by desktop'), { code: 'gateway/denied' }); };
+  await assert.rejects(() => f.manager.openFolder({ id: A, path: file }), /denied by desktop/);
+  assert.equal(f.opens.length, 0);
+});
+
 test('unmapped and unavailable desktop paths remain copyable but cannot open', async (t) => {
   const f = await fixture(t, [A], [event('deliverables/presented', { files: [{ path: '/remote/project/output.txt' }] })]);
   f.services.fs.processPathFromHostPath = () => undefined;

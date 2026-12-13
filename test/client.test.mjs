@@ -978,6 +978,22 @@ test('version label distinguishes runtime mismatch and a local source switches t
   assert.ok(progress.includes('在线更新'), progress);
 });
 
+test('a page reload while a job is active resumes the progress card from the status route', async () => {
+  const job = { id: 'job', phase: 'installing', busy: true, targetVersion: '0.5.1', previousVersion: '0.5.0', previousKind: 'release', installedVersion: '0.5.0', installationKnown: true, installed: true, canRetry: false, canRestore: false, targetUrl: 'https://example.test/t.tar.gz', recoveryUrl: 'https://example.test/p.tgz' };
+  const render = await pageRenderer(pageValues({ 19: { ok: true, runtimeVersion: '0.5.0', installedVersion: '0.5.0', sourceKind: 'release', job } }), { fetch: (url) => {
+    if (url.endsWith('/update/status')) return response({ ok: true, runtimeVersion: '0.5.0', installedVersion: '0.5.0', sourceKind: 'release', job });
+    throw new Error(url);
+  } });
+  assert.equal(findByClass(render(), 'am-update-modal'), undefined, 'nothing is open until the resume effect runs');
+  const resume = render.effects.find((effect) => Array.isArray(effect.deps) && effect.deps.length === 2 && typeof effect.deps[0] === 'string' && typeof effect.deps[1] === 'string');
+  assert.notEqual(resume, undefined, 'the reload-resume effect exists');
+  resume.fn();
+  const dialog = findByClass(render(), 'am-update-modal');
+  assert.notEqual(dialog, undefined);
+  assert.ok(textOf(dialog).includes('正在安装目标版本'), textOf(dialog));
+  assert.ok(textOf(dialog).includes('在线更新'));
+});
+
 test('update installation is unavailable during a data operation, during update, or when a downgrade would be required', async () => {
   const status = { runtimeVersion: '0.3.1', installedVersion: '0.3.1', sourceKind: 'release', canUpdate: true, release: { id: 1, version: '0.4.1' }, relation: 'newer' };
   for (const changes of [{ 7: true }, { 19: { ...status, busy: true } }]) {

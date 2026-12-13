@@ -2022,12 +2022,17 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					setUpdateConfirm(function (state) {
 						return state ? Object.assign({}, state, { job: data.job || state.job, reconnect: false }) : state;
 					});
+					var terminal = data.job && !data.job.busy && ["installed", "restored", "restart-required", "failed", "unknown", "prepared"].indexOf(data.job.phase) !== -1;
+					if (terminal) cancelled = true;
 				}).catch(function () {
 					if (cancelled) return;
 					delay = Math.min(delay * 2, 10000);
 					setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { reconnect: true }) : state; });
 				}).finally(function () {
-					if (!cancelled) timer = setTimeout(read, delay);
+					// Stop the fast poll once the job settles: the background 5 s
+					// version check keeps the panel fresh without busy-looping.
+					if (cancelled) return;
+					timer = setTimeout(read, delay);
 				});
 			}
 			timer = setTimeout(read, 500);
