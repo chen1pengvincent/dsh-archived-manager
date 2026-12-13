@@ -219,6 +219,11 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		sizePartial: "{n} 条日志大小未确认，未计入合计",
 		removedWarningsTitle: "{n} 个无法确认的批次已保留",
 		removedWarningsHint: "已知会话数量不包含这些内容。文件仍保留在原处。",
+		migrationWarningsTitle: "状态目录迁移有 {n} 条提示",
+		migrationWarningsHint: "这些提示来自状态目录迁移或恢复过程；会话与文件仍保留在原位置，详情见系统日志与健康状态。",
+		removedWarningsMixedTitle: "有 {n} 条保留内容需要确认",
+		removedWarningsMixedHint: "其中包含无法确认的隔离批次或状态迁移提示；文件仍保留在原处，已知会话数量不包含这些内容。",
+		stateMigrationLabel: "状态目录迁移",
 		removedUnlistedTitle: "没有可显示的最近删除会话",
 		removedUnlistedHint: "有内容暂时无法核对，请查看批次提示。",
 		knownTabCount: "{label}（已知 {n}）",
@@ -485,6 +490,11 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		sizePartial: "Log size unconfirmed for {n} entries; excluded from total",
 		removedWarningsTitle: "{n} unverified Recently Deleted batches were kept",
 		removedWarningsHint: "The known session count excludes these contents. Their files remain in place.",
+		migrationWarningsTitle: "State-directory migration has {n} notice(s)",
+		migrationWarningsHint: "These notices come from the state-directory migration or recovery; sessions and files remain in place. See the system log and health data for details.",
+		removedWarningsMixedTitle: "{n} retained item(s) need review",
+		removedWarningsMixedHint: "This includes unverified quarantine batches or state-migration notices; files remain in place and the known session count excludes these contents.",
+		stateMigrationLabel: "State-directory migration",
 		removedUnlistedTitle: "No listable recently deleted sessions",
 		removedUnlistedHint: "No readable Recently Deleted session records are available. Retained contents may remain; see the batch notices.",
 		knownTabCount: "{label} ({n} known)",
@@ -2536,10 +2546,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					return h("li", { key: index, className: "am-report-item" }, entry.title + " · " + entry.reason);
 				})) : null,
 				warnings.length ? h("div", { key: "warnings" }, [
-					h("strong", { key: "title" }, tr("removedWarningsTitle", { n: warnings.length })),
-					h("p", { key: "hint" }, tr("removedWarningsHint")),
+					h("strong", { key: "title" }, warningsLabel()),
+					h("p", { key: "hint" }, warningsHint()),
 					h("ul", { key: "reasons", className: "am-report-list" }, warnings.map(function (entry, index) {
-						return h("li", { key: index, className: "am-report-item" }, entry.batch + " · " + entry.reason);
+						return h("li", { key: index, className: "am-report-item" }, warningLine(entry));
 					}))
 				]) : null
 			]);
@@ -2607,6 +2617,27 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			]);
 		}
 
+		function isMigrationWarning(entry) {
+			return Boolean(entry) && (entry.kind === "migration" || entry.batch === "state-migration");
+		}
+		function warningsLabel() {
+			var migrations = removedWarnings.filter(isMigrationWarning).length;
+			var others = removedWarnings.length - migrations;
+			if (migrations > 0 && others > 0) return tr("removedWarningsMixedTitle", { n: removedWarnings.length });
+			if (migrations > 0) return tr("migrationWarningsTitle", { n: migrations });
+			return tr("removedWarningsTitle", { n: removedWarnings.length });
+		}
+		function warningsHint() {
+			var migrations = removedWarnings.filter(isMigrationWarning).length;
+			var others = removedWarnings.length - migrations;
+			if (migrations > 0 && others > 0) return tr("removedWarningsMixedHint");
+			if (migrations > 0) return tr("migrationWarningsHint");
+			return tr("removedWarningsHint");
+		}
+		function warningLine(entry) {
+			return (isMigrationWarning(entry) ? tr("stateMigrationLabel") : entry.batch) + " · " + entry.reason;
+		}
+
 		function summaryBar(isRemoved, all, visible) {
 			var hasSnapshot = hasSnapshotRef.current || phase === "ready" || phase === "stale" || items.length > 0 || removed.length > 0;
 			var total = hasSnapshot ? tr("showing", { shown: visible.length, total: all.length }) + " · " + summarySize(visible, isRemoved) : tr("logSize") + " —";
@@ -2616,7 +2647,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var status = failed ? tr("refreshFailed")
 				: busy ? operationCount ? tr("processing", { n: operationCount }) : tr("busy")
 				: phase === "loading" ? tr("loading")
-				: hasWarnings ? tr("removedWarningsTitle", { n: removedWarnings.length })
+				: hasWarnings ? warningsLabel()
 				: selectionNotice || (toast ? toast.text : report ? report.title : "");
 			var scopeLabel = tr("scopeLabel");
 			return h("div", { key: "summary", className: "am-summary" }, [
@@ -2676,7 +2707,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					? h("div", { className: "am-list", role: "list" }, visible.map(isRemoved ? removedRow : archivedRow))
 					: phase === "loading" ? emptyCard("loading", tr("loading"), "")
 					: phase === "failed" ? emptyCard("failed", tr("refreshFailed"), "")
-					: all.length === 0 ? emptyCard("empty", tr(isRemoved ? removedWarnings.length > 0 ? "removedUnlistedTitle" : "emptyRemovedTitle" : "emptyTitle"), tr(isRemoved ? removedWarnings.length > 0 ? "removedUnlistedHint" : "emptyRemovedHint" : "emptyHint"))
+					: all.length === 0 ? emptyCard("empty", tr(isRemoved ? removedWarnings.length > 0 ? "removedUnlistedTitle" : "emptyRemovedTitle" : "emptyTitle"), removedWarnings.length > 0 ? warningsHint() : tr(isRemoved ? "emptyRemovedHint" : "emptyHint"))
 					: emptyCard("filtered", tr(isRemoved ? "removedEmptyFilter" : "filteredEmpty"), tr("filteredEmptyHint"), button("clear", tr("clearFilters"), isRemoved ? clearRemovedFilters : clearFilters, locked))
 				)
 			]),

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { zstdCompressSync } from 'node:zlib';
 import { createManager } from '../lib/manager.js';
 import { assertDirectory } from '../lib/sessions/inspection.js';
+import { resolveLayout } from '../lib/platform/paths.js';
 
 const A = 'session-11111111-1111-4111-8111-111111111111';
 
@@ -215,4 +216,41 @@ test('a symlink inside a session directory still blocks destructive actions unde
   const hidden = await manager.hide([A]);
   assert.equal(hidden[0].ok, false);
   assert.equal(await fs.lstat(join(directory, 'linked')).then(() => true, () => false), true);
+});
+
+test('a nested symlink chain (symlinked home + symlinked sessions root) supports list/hide/restore', async (t) => {
+  const realHome = await tempDir(t, 'am-real-home-');
+  const linkHome = await symlinkSpelling(t, realHome, 'home');
+  // The sessions root itself is a symlink below the symlinked home:
+  //   linkHome/sessions -> realHome/real-sessions
+  const realSessions = join(realHome, 'real-sessions');
+  await fs.mkdir(join(realSessions, '--proj--', A), { recursive: true });
+  await fs.symlink(realSessions, join(realHome, 'sessions'));
+  const header = { type: 'session', version: 4, id: A, createdAt: 1700000000000, isSeeded: false, delegationDepth: 0, cwd: '/tmp/proj' };
+  const file = join(realSessions, '--proj--', A, 'session.v4.jsonl.zstd');
+  await fs.writeFile(file, zstdCompressSync(JSON.stringify(header) + '\n'));
+  await fs.writeFile(join(realSessions, '--proj--', A, 'session.lock'), '');
+  // Public services report the configured chain spelling.
+  const reg = registry([A]);
+  const ctx = ctxFor(linkHome, join(linkHome, 'sessions', '--proj--', A), header, reg);
+  const layout = resolveLayout(ctx, {});
+  assert.equal(layout.sessionsRoot, realSessions, 'layout roots are fully canonicalized');
+  const manager = createManager(ctx, { lockFile: async () => {} });
+  const report = await manager.list();
+  assert.equal(report.items[0].missing, false, 'the chained location resolves');
+  assert.equal(report.items[0].capabilities.unarchive, true);
+  assert.equal((await manager.hide([A]))[0].ok, true, 'hide through the nested chain works');
+  const removed = await manager.listRemoved();
+  assert.equal(removed.length, 1);
+  const preview = await manager.preview({ action: 'restore', items: [{ id: A, batch: removed[0].batch }] });
+  assert.equal(preview.targets.length, 1, JSON.stringify(preview.blocked));
+  const restored = await manager.restore([{ id: A, batch: removed[0].batch }], preview.previewToken);
+  assert.equal(restored[0].ok, true, JSON.stringify(restored[0]));
+  assert.equal(await fs.lstat(file).then(() => true, () => false), true);
+  // A symlink inside the trusted (real) session tree is still refused.
+  reg.state.archived = [A];
+  const outside = await tempDir(t, 'am-outside-');
+  await fs.symlink(outside, join(realSessions, '--proj--', A, 'linked'));
+  const blocked = await manager.list();
+  assert.equal(blocked.items[0].capabilities.purge.code, 'protected-content');
 });

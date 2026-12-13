@@ -330,15 +330,18 @@ test('the list/removed/health routes expose migration warnings through existing 
     async migrationReport() {
       return { status: 'readonly', stateMode: 'readonly', counts: {}, warnings: ['状态目录迁移未完成'], notices: [], leftovers: ['notes.txt'] };
     },
-    async migrationWarnings() { return [{ batch: 'state-migration', reason: '状态目录迁移未完成' }]; },
+    async migrationWarnings() { return [{ batch: 'state-migration', kind: 'migration', reason: '状态目录迁移未完成' }]; },
+    healthSnapshot() {
+      return { booted: true, status: 'readonly', stateMode: 'readonly', counts: {}, warnings: ['状态目录迁移未完成'], notices: [], leftovers: ['notes.txt'] };
+    },
     async list() { return { items: [], removed: [], removedWarnings: [], attachments: { bytes: 0, files: 0 } }; },
     async listRemoved() { const removed = []; removed.warnings = []; return removed; },
   };
   const routes = createRouteTable({ manager: fakeManager, updater: { status: async () => ({}), check: async () => ({}), prepare: async () => ({}) }, version: '0.5.0' });
   const list = await listRouteJson(routes, '/archived-manager/list');
-  assert.deepEqual(list.removedWarnings, [{ batch: 'state-migration', reason: '状态目录迁移未完成' }]);
+  assert.deepEqual(list.removedWarnings, [{ batch: 'state-migration', kind: 'migration', reason: '状态目录迁移未完成' }]);
   const removed = await listRouteJson(routes, '/archived-manager/removed');
-  assert.deepEqual(removed.removedWarnings, [{ batch: 'state-migration', reason: '状态目录迁移未完成' }]);
+  assert.deepEqual(removed.removedWarnings, [{ batch: 'state-migration', kind: 'migration', reason: '状态目录迁移未完成' }]);
   const health = await listRouteJson(routes, '/archived-manager/health');
   assert.equal(health.migration.status, 'readonly');
   assert.deepEqual(health.migration.warnings, ['状态目录迁移未完成']);
@@ -463,11 +466,19 @@ test('routes resolve the updater against the effective legacy layout after a fai
     await route.handler(request, response);
     return { status: response.status, body: JSON.parse(response.body) };
   };
-  // Finish the manager boot first, then place an INVALID document at the
-  // category path: an updater bound to the category layout would refuse to
-  // load, while the effective legacy layout has no state yet.
-  const health = await call(routes.find((route) => route.path === '/archived-manager/health'), { headers: { host: '127.0.0.1:4999' } });
+  // Finish the manager boot (health is best-effort and non-blocking) before
+  // placing an INVALID document at the category path: an updater bound to the
+  // category layout would refuse to load, while the effective legacy layout has
+  // no state yet.
+  const healthRoute = routes.find((route) => route.path === '/archived-manager/health');
+  let health;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    health = await call(healthRoute, { headers: { host: '127.0.0.1:4999' } });
+    if (health.body.migration.booted) break;
+    await new Promise((done) => setTimeout(done, 20));
+  }
   restoreOpen();
+  assert.equal(health.body.migration.booted, true);
   assert.equal(health.body.migration.status, 'failed');
   assert.equal(health.body.stateMode, 'readonly');
   await fs.mkdir(join(home, 'state', 'archived-manager'), { recursive: true });
@@ -479,4 +490,70 @@ test('routes resolve the updater against the effective legacy layout after a fai
   assert.equal(status.body.ok, true);
   assert.equal(status.body.job, null);
   assert.doesNotMatch(status.body.capabilityReason ?? '', /更新记录|无法读取上次更新记录/, 'the updater did not read the category state document');
+});
+
+test('/health answers immediately while the migration lock is held, then converges', async (t) => {
+  const { createRouteTable } = await import('../lib/contracts/routes.js');
+  const home = await makeHome(t);
+  await seedLegacy(home);
+  const { ctx } = categorizedCtx(home);
+  const writers = join(home, 'state', 'archived-manager', '.writers');
+  await fs.mkdir(writers, { recursive: true });
+  const updater = { status: async () => ({}), check: async () => ({}), prepare: async () => ({}) };
+  let manager;
+  await durable.withFileLock(join(writers, 'migration'), async () => {
+    manager = createManager(ctx, { lockFile: async () => {}, migrationLockWaitMs: 5000 });
+    const routes = createRouteTable({ manager, updater, version: '0.5.0' });
+    const healthRoute = routes.find((route) => route.path === '/archived-manager/health');
+    const read = async () => {
+      const request = { method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' }, on() {}, destroy() {} };
+      const response = { writeHead(status) { response.status = status; }, end(body) { response.body = body; } };
+      await healthRoute.handler(request, response);
+      return { status: response.status, body: JSON.parse(response.body) };
+    };
+    const started = Date.now();
+    const first = await read();
+    assert.equal(first.status, 200, 'health answers while boot is waiting for the migration lock');
+    assert.ok(Date.now() - started < 1000, 'health does not await the migration lock');
+    assert.equal(first.body.migration.status, 'starting');
+    assert.equal(first.body.stateMode, 'starting');
+  });
+  await manager.ready.catch(() => {});
+  const routes = createRouteTable({ manager, updater, version: '0.5.0' });
+  const healthRoute = routes.find((route) => route.path === '/archived-manager/health');
+  const request = { method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' }, on() {}, destroy() {} };
+  const response = { writeHead(status) { response.status = status; }, end(body) { response.body = body; } };
+  await healthRoute.handler(request, response);
+  const settled = JSON.parse(response.body);
+  assert.equal(settled.migration.booted, true);
+  assert.notEqual(settled.migration.status, 'starting');
+});
+
+test('/health still answers after a hard boot rejection', async (t) => {
+  const { createRouteTable } = await import('../lib/contracts/routes.js');
+  const home = await makeHome(t);
+  await seedLegacy(home);
+  const { ctx } = categorizedCtx(home);
+  const originalMkdir = fs.mkdir;
+  fs.mkdir = async (path, ...args) => {
+    if (String(path).endsWith('.writers')) throw Object.assign(new Error('EACCES: writers directory denied'), { code: 'EACCES' });
+    return originalMkdir(path, ...args);
+  };
+  let manager;
+  try {
+    manager = createManager(ctx, { lockFile: async () => {} });
+    // Boot runs asynchronously; keep the injected failure armed until the
+    // readiness promise settles.
+    await manager.ready.catch(() => {});
+  } finally { fs.mkdir = originalMkdir; }
+  const routes = createRouteTable({ manager, updater: { status: async () => ({}), check: async () => ({}), prepare: async () => ({}) }, version: '0.5.0' });
+  const healthRoute = routes.find((route) => route.path === '/archived-manager/health');
+  const request = { method: 'GET', headers: {}, socket: { remoteAddress: '127.0.0.1' }, on() {}, destroy() {} };
+  const response = { writeHead(status) { response.status = status; }, end(body) { response.body = body; } };
+  await healthRoute.handler(request, response);
+  const health = JSON.parse(response.body);
+  assert.equal(response.status, 200);
+  assert.equal(health.migration.booted, true);
+  assert.equal(health.migration.status, 'failed');
+  assert.ok(health.migration.warnings.length > 0);
 });

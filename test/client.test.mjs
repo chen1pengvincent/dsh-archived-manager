@@ -1093,6 +1093,25 @@ test('unreadable quarantine batches remain visible as warnings and never imply t
   assert.equal(buttonNamed(tree, '恢复到侧栏').props.disabled, false, 'a warning does not lock verified entries');
 });
 
+test('state-migration notices use their own wording instead of the trash-batch warning copy', async () => {
+  const migration = { batch: 'state-migration', kind: 'migration', reason: '状态目录迁移未完成' };
+  let render = await pageRenderer(pageValues({ 0: 'removed', 26: [migration] }));
+  let tree = render();
+  const summary = textOf(findByClass(tree, 'am-summary'));
+  assert.ok(summary.includes('状态目录迁移有 1 条提示'), summary);
+  assert.equal(summary.includes('无法确认的批次'), false);
+  const details = openResults(render);
+  assert.ok(textOf(details).includes('状态目录迁移 · 状态目录迁移未完成'), textOf(details));
+  assert.equal(textOf(details).includes('无法确认的批次'), false);
+
+  const batch = { batch: 'legacy-corrupt', reason: '隔离清单无法读取，内容已保留' };
+  render = await pageRenderer(pageValues({ 0: 'removed', 26: [migration, batch] }));
+  tree = render();
+  const mixed = textOf(findByClass(tree, 'am-summary'));
+  assert.ok(mixed.includes('有 2 条保留内容需要确认'), mixed);
+  assert.equal(mixed.includes('无法确认的批次'), false);
+});
+
 test('list refresh stores quarantine warnings returned alongside known entries', async () => {
   const warnings = [{ batch: 'unknown-batch', reason: '无法核对，已保留' }];
   const render = await pageRenderer(pageValues({ 0: 'removed' }), { fetch: (url) => {
