@@ -62,12 +62,15 @@ test('the plugin entry registers all exact routes once webServer is available', 
     '/archived-manager/unarchive',
     '/archived-manager/update/check',
     '/archived-manager/update/prepare',
-    '/archived-manager/update/status',
   ]);
   for (const route of registered) {
     assert.equal(route.kind, 'exact');
     assert.equal(typeof route.handler, 'function');
   }
+  // Update status/start/action are owned by the process-global job runtime and
+  // registered directly on the web server when an origin is available (see the
+  // update test suite), never as fiber-owned routes.
+  assert.equal(registered.some((route) => route.path === '/archived-manager/update/status'), false);
 });
 
 test('a failed route registration releases the routes already mounted', () => {

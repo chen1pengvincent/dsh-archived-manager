@@ -168,9 +168,41 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		releaseNotes: "更新说明",
 		checkedAt: "核对时间",
 		updateFailed: "无法检查更新：{message}",
-		updateContinue: "查看更新进度或恢复安装",
-		updatePreparing: "正在准备独立更新页面…",
-		updateHandoff: "在独立更新页确认目标版本并查看安装结果。",
+		updatePreparing: "正在准备更新…",
+		updateConfirmTitle: "确认在线更新",
+		updateConfirmTarget: "当前 v{current} → 目标 v{target}",
+		updateConfirmBody: "更新过程中请保持 DSH 运行。关闭本页不会取消已经开始的安装。",
+		updateConfirmKeep: "会话、隔离区和保留设置不变。",
+		updateConfirmLink: "这次会切换为稳定发布版；原源码目录和其中的改动会保留。",
+		updateConfirmStart: "开始更新",
+		updateConfirmCancel: "取消",
+		updateConfirmResume: "更新已准备好；请回到版本面板重新检查并准备后再开始。",
+		updateProgressTitle: "在线更新",
+		updateReconnecting: "正在重新连接 DSH…",
+		updateRetry: "重试目标版本",
+		updateRestore: "恢复 v{version}",
+		updateRestoreLink: "恢复原源码链接",
+		updateReconcile: "重新核对",
+		updateClose: "关闭",
+		updateObserved: "目前已安装 v{version}",
+		updateObservedMissing: "目前插件未安装",
+		updateObservedUnknown: "目前安装状态尚未确认",
+		updateRecoverySummary: "安装失败或 DSH 中途退出时如何恢复",
+		updateRecoveryHint: "若 DSH 整体退出，安装任务也会中断。重启后若归档管理入口缺失，请在 DSH 的插件管理器中安装下面的固定地址，再回到归档管理页核对。不要重复卸载其他插件。",
+		updateTargetUrlLabel: "目标稳定版",
+		updateRecoveryUrlLabel: "原稳定版",
+		updateRecoveryUrlLabelLink: "原源码链接",
+		updateRecoveryPinned: "这些地址已在更新前固定；恢复源码链接不会改写源码目录。",
+		updatePhasePrepared: "准备就绪",
+		updatePhaseRemoving: "正在卸载原版本",
+		updatePhaseInstalling: "正在安装目标版本",
+		updatePhaseRestoring: "正在恢复原来的安装",
+		updatePhaseVerifying: "正在核对安装",
+		updatePhaseInstalled: "已安装目标版本",
+		updatePhaseRestored: "已恢复原来的安装",
+		updatePhaseRestartRequired: "已安装，等待重启生效",
+		updatePhaseFailed: "更新未完成",
+		updatePhaseUnknown: "结果尚未确认",
 		updateBusy: "插件更新中，暂不可修改会话数据",
 		filesFailed: "读取文件位置失败：{message}",
 		noWorkspace: "未记录工作区位置",
@@ -402,9 +434,41 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		releaseNotes: "Release notes",
 		checkedAt: "Checked at",
 		updateFailed: "Could not check for updates: {message}",
-		updateContinue: "View update progress or recover installation",
-		updatePreparing: "Preparing an independent update page…",
-		updateHandoff: "Confirm the target version and review results in the independent update page.",
+		updatePreparing: "Preparing update…",
+		updateConfirmTitle: "Confirm online update",
+		updateConfirmTarget: "Current v{current} → target v{target}",
+		updateConfirmBody: "Keep DSH running during the update. Closing this page does not cancel an installation that already started.",
+		updateConfirmKeep: "Sessions, quarantine and retention settings are unchanged.",
+		updateConfirmLink: "This switches to the stable release; your source directory and its changes are preserved.",
+		updateConfirmStart: "Start update",
+		updateConfirmCancel: "Cancel",
+		updateConfirmResume: "The update is prepared; return to the version panel, check again and prepare it before starting.",
+		updateProgressTitle: "Online update",
+		updateReconnecting: "Reconnecting to DSH…",
+		updateRetry: "Retry target version",
+		updateRestore: "Restore v{version}",
+		updateRestoreLink: "Restore the source link",
+		updateReconcile: "Reconcile",
+		updateClose: "Close",
+		updateObserved: "Currently installed v{version}",
+		updateObservedMissing: "The plugin is not installed",
+		updateObservedUnknown: "Installation state is unconfirmed",
+		updateRecoverySummary: "How to recover if the update fails or DSH exits",
+		updateRecoveryHint: "If DSH itself exits, the installation stops too. After restarting, if the Session Manager entry is missing, install the fixed URL below in DSH's Plugin Manager and then reconcile here. Do not remove other plugins.",
+		updateTargetUrlLabel: "Target stable release",
+		updateRecoveryUrlLabel: "Previous stable release",
+		updateRecoveryUrlLabelLink: "Previous source link",
+		updateRecoveryPinned: "These URLs were fixed before the update; restoring a source link never rewrites the source directory.",
+		updatePhasePrepared: "Ready to start",
+		updatePhaseRemoving: "Removing the previous version",
+		updatePhaseInstalling: "Installing the target version",
+		updatePhaseRestoring: "Restoring the previous installation",
+		updatePhaseVerifying: "Verifying the installation",
+		updatePhaseInstalled: "Target version installed",
+		updatePhaseRestored: "Previous installation restored",
+		updatePhaseRestartRequired: "Installed; waiting for a restart",
+		updatePhaseFailed: "Update did not finish",
+		updatePhaseUnknown: "Result unconfirmed",
 		updateBusy: "Plugin update in progress; session changes are unavailable",
 		filesFailed: "Could not read file locations: {message}",
 		noWorkspace: "No workspace location recorded",
@@ -857,6 +921,14 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		var menuRef = React.useRef(null);
 		var menuTriggerRef = React.useRef(null);
 		var pendingFocusRef = React.useRef(false);
+		// In-page self-update: a confirmation dialog state machine instead of an
+		// external control page. `updateConfirm` = {job, confirmation, token,
+		// step: "confirm"|"progress", reconnect, error}; a reload while a job is
+		// active resumes the progress card from the status route.
+		var updateConfirmState = useState(null);
+		var updateConfirm = updateConfirmState[0];
+		var setUpdateConfirm = updateConfirmState[1];
+		var updateDialogRef = React.useRef(null);
 
 		function keyOf(entry) {
 			return entry.batch + "/" + entry.id;
@@ -1794,16 +1866,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			]);
 		}
 
-		function validControlUrl(value) {
-			if (typeof value !== "string") return false;
-			try {
-				var base = window.location && window.location.origin;
-				var url = new URL(value, base || "http://localhost");
-				return /^https?:$/.test(url.protocol) && /^\/archived-manager\/update-control\/[a-f0-9]{48}$/.test(url.pathname)
-					&& !url.search && !url.hash && (url.origin === base || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname));
-			} catch (error) { return false; }
-		}
-
 		function updateStatus() {
 			if (statusRequest.current || updateRef.current) return;
 			var reading = request("/update/status");
@@ -1816,7 +1878,17 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					})) return current;
 					return Object.assign({}, current || {}, data);
 				});
-			}).catch(function () { /* an explicit check reports its own error */ }).finally(function () {
+				setUpdateConfirm(function (current) {
+					if (!current || current.step !== "progress") return current;
+					return Object.assign({}, current, { job: data.job || current.job, reconnect: false });
+				});
+			}).catch(function () {
+				// The HMR gap of a self-update can make the route briefly
+				// unreachable: keep the last known job and show reconnecting.
+				setUpdateConfirm(function (current) {
+					return current && current.step === "progress" ? Object.assign({}, current, { reconnect: true }) : current;
+				});
+			}).finally(function () {
 				if (statusRequest.current === reading) statusRequest.current = null;
 			});
 		}
@@ -1856,10 +1928,160 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			statusRequest.current = null;
 			updateRef.current = true; setUpdatePhase("preparing"); setUpdateError("");
 			request("/update/prepare", { releaseId: update.release.id, version: update.release.version, switchFromLink: update.sourceKind === "link" }).then(function (data) {
-				if (!validControlUrl(data.controlUrl)) throw new Error("Invalid update control URL");
-				setUpdate(function (current) { return Object.assign({}, current, { job: data.job, controlUrl: data.controlUrl }); });
-				window.open(data.controlUrl, "_blank", "noopener,noreferrer");
+				if (!data.confirmation || !data.job || typeof data.confirmToken !== "string" || data.confirmToken.length === 0) throw new Error(tr("updateFailed", { message: "incomplete confirmation" }));
+				setUpdate(function (current) { return Object.assign({}, current, { job: data.job }); });
+				setUpdateConfirm({ job: data.job, confirmation: data.confirmation, token: data.confirmToken, step: "confirm", reconnect: false, error: "" });
 			}).catch(function (error) { setUpdateError(error.message || String(error)); }).finally(function () { updateRef.current = false; setUpdatePhase(""); void updateStatus(); });
+		}
+		function updatePhaseText(phase) {
+			var keys = {
+				prepared: "updatePhasePrepared", removing: "updatePhaseRemoving", installing: "updatePhaseInstalling",
+				restoring: "updatePhaseRestoring", verifying: "updatePhaseVerifying", installed: "updatePhaseInstalled",
+				restored: "updatePhaseRestored", "restart-required": "updatePhaseRestartRequired", failed: "updatePhaseFailed", unknown: "updatePhaseUnknown"
+			};
+			return tr(keys[phase] || "updatePhaseUnknown");
+		}
+		function observedText(job) {
+			if (!job) return "";
+			if (!job.installationKnown) return tr("updateObservedUnknown");
+			if (!job.installed) return tr("updateObservedMissing");
+			return tr("updateObserved", { version: job.installedVersion || job.runtimeVersion || "?" });
+		}
+		function startUpdate() {
+			var current = updateConfirm;
+			if (!current || !current.token || current.step !== "confirm") return;
+			var jobId = current.job.id, token = current.token;
+			setUpdateConfirm(Object.assign({}, current, { step: "progress", token: null, reconnect: false }));
+			actionRef.current = true;
+			request("/update/start", { jobId: jobId, confirmToken: token }).then(function (data) {
+				setUpdate(function (currentUpdate) { return Object.assign({}, currentUpdate || {}, { job: data.job }); });
+				setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { job: data.job, step: "progress" }) : state; });
+			}).catch(function (error) {
+				setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { error: errorText(error.code, error.message) }) : state; });
+			}).finally(function () { actionRef.current = false; });
+		}
+		function updateAction(action) {
+			var current = updateConfirm;
+			var job = current && current.job || update && update.job;
+			if (!job || actionRef.current) return;
+			actionRef.current = true;
+			request("/update/action", { jobId: job.id, action: action }).then(function (data) {
+				setUpdate(function (currentUpdate) { return Object.assign({}, currentUpdate || {}, { job: data.job }); });
+				setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { job: data.job, step: "progress", error: "" }) : state; });
+			}).catch(function (error) {
+				setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { error: errorText(error.code, error.message) }) : state; });
+			}).finally(function () { actionRef.current = false; });
+		}
+		// Poll faster than the background 5 s version timer while a job is in an
+		// active phase; a hidden page pauses and a disconnected route backs off.
+		useEffect(function () {
+			if (!updateConfirm) return undefined;
+			var cancelled = false, timer, delay = 1500;
+			function read() {
+				if (document.visibilityState === "hidden") { timer = setTimeout(read, 1500); return; }
+				var reading = request("/update/status");
+				reading.then(function (data) {
+					if (cancelled) return;
+					delay = 1500;
+					setUpdate(function (currentUpdate) { return Object.assign({}, currentUpdate || {}, data); });
+					setUpdateConfirm(function (state) {
+						return state ? Object.assign({}, state, { job: data.job || state.job, reconnect: false }) : state;
+					});
+				}).catch(function () {
+					if (cancelled) return;
+					delay = Math.min(delay * 2, 10000);
+					setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { reconnect: true }) : state; });
+				}).finally(function () {
+					if (!cancelled) timer = setTimeout(read, delay);
+				});
+			}
+			timer = setTimeout(read, 500);
+			return function () { cancelled = true; clearTimeout(timer); };
+		}, [Boolean(updateConfirm)]);
+		// A page reload during an update resumes the progress card from the
+		// survivor status route without losing the job.
+		useEffect(function () {
+			var job = update && update.job;
+			if (!updateConfirm && job && job.phase !== "prepared") {
+				setUpdateConfirm({ job: job, confirmation: null, token: null, step: "progress", reconnect: false, error: "" });
+			}
+		}, [update && update.job && update.job.id, update && update.job && update.job.phase]);
+		function openUpdateProgress() {
+			var job = update && update.job;
+			if (!job) return;
+			if (job.phase === "prepared") {
+				// The one-time token is not recoverable after a reload; the panel is
+				// where the user re-prepares (check + install).
+				setUpdateConfirm({ job: job, confirmation: null, token: null, step: "progress", reconnect: false, error: "" });
+				return;
+			}
+			setUpdateConfirm(function (state) {
+				return state || { job: job, confirmation: null, token: null, step: "progress", reconnect: false, error: "" };
+			});
+		}
+		function updateDialog() {
+			if (!updateConfirm) return null;
+			var state = updateConfirm;
+			var job = state.job || update && update.job;
+			var confirmation = state.confirmation;
+			var active = Boolean(job && (job.busy || ["removing", "installing", "restoring", "verifying"].indexOf(job.phase) !== -1));
+			var phase = job ? job.phase : "prepared";
+			var confirming = phase === "prepared" && state.step === "confirm" && Boolean(state.token);
+			var currentVersion = job ? job.previousVersion : update && update.installedVersion;
+			var targetVersion = job ? job.targetVersion : update && update.release && update.release.version;
+			var targetUrl = job ? job.targetUrl : confirmation && confirmation.targetUrl;
+			var recoveryUrl = job ? job.recoveryUrl : confirmation && confirmation.recoveryUrl;
+			var previousKind = job ? job.previousKind : confirmation && confirmation.previousKind;
+			var failure = phase === "failed" || phase === "unknown";
+			var body = [];
+			if (confirming) {
+				body.push(h("p", { key: "target", className: "am-update-target" }, tr("updateConfirmTarget", { current: currentVersion || "?", target: targetVersion || "?" })));
+				body.push(h("p", { key: "running", className: "am-warning-text" }, tr("updateConfirmBody")));
+				body.push(h("p", { key: "keep", className: "am-help" }, tr("updateConfirmKeep")));
+				if (previousKind === "link" || confirmation && previousKind === "link") body.push(h("p", { key: "link", className: "am-help" }, tr("updateConfirmLink")));
+				(confirmation && Array.isArray(confirmation.warnings) ? confirmation.warnings : []).forEach(function (warning, index) {
+					body.push(h("p", { key: "warning-" + index, className: "am-help" }, warning));
+				});
+			} else {
+				body.push(h("section", { key: "status", className: "am-update-progress", "aria-live": "polite" }, [
+					h("strong", { key: "phase" }, updatePhaseText(phase)),
+					h("p", { key: "observed", className: "am-help" }, observedText(job)),
+					state.reconnect ? h("p", { key: "reconnect", className: "am-help", role: "status" }, tr("updateReconnecting")) : null,
+					job && job.error ? h("p", { key: "error", className: "am-warning-text", role: "alert" }, job.error) : state.error ? h("p", { key: "error", className: "am-warning-text", role: "alert" }, state.error) : null
+				]));
+				if (phase === "prepared" && !state.token) body.push(h("p", { key: "resume", className: "am-help" }, tr("updateConfirmResume")));
+				if (job) {
+					body.push(h("details", { key: "recovery", className: "am-update-recovery", open: failure }, [
+						h("summary", { key: "summary" }, tr("updateRecoverySummary")),
+						h("p", { key: "hint", className: "am-help" }, tr("updateRecoveryHint")),
+						h("h2", { key: "target-label" }, tr("updateTargetUrlLabel")),
+						h("code", { key: "target-url" }, targetUrl || ""),
+						h("h2", { key: "recovery-label" }, previousKind === "link" ? tr("updateRecoveryUrlLabelLink") : tr("updateRecoveryUrlLabel")),
+						h("code", { key: "recovery-url" }, recoveryUrl || ""),
+						h("p", { key: "pinned", className: "am-help" }, tr("updateRecoveryPinned"))
+					]));
+				}
+			}
+			var actions = [];
+			if (confirming) {
+				actions.push(button("update-cancel", tr("updateConfirmCancel"), function () { setUpdateConfirm(null); }, false));
+				actions.push(button("update-start", tr("updateConfirmStart"), startUpdate, false, true));
+			} else {
+				if (job && job.canRetry) actions.push(button("update-retry", tr("updateRetry"), function () { updateAction("retry"); }, active));
+				if (job && job.canRestore) actions.push(button("update-restore", previousKind === "link" ? tr("updateRestoreLink") : tr("updateRestore", { version: job.previousVersion }), function () { updateAction("restore"); }, active));
+				actions.push(button("update-reconcile", tr("updateReconcile"), function () { updateAction("reconcile"); }, active));
+				actions.push(button("update-close", tr("updateClose"), function () { setUpdateConfirm(null); }, false));
+			}
+			return h("div", {
+				key: "update-dialog", className: "am-modal-backdrop",
+				onMouseDown: function (event) { if (event.currentTarget === event.target && !active) setUpdateConfirm(null); }
+			}, h("div", {
+				className: "am-modal am-update-modal", ref: updateDialogRef, tabIndex: -1, role: "dialog", "aria-modal": "true", "aria-label": tr("updateProgressTitle")
+			}, [
+				h("div", { key: "title", className: "am-modal-title" }, confirming ? tr("updateConfirmTitle") : tr("updateProgressTitle")),
+				h("div", { key: "body", className: "am-update-body" }, body),
+				h("div", { key: "actions", className: "am-modal-actions" }, actions)
+			]));
 		}
 		function togglePopover(id, trigger) {
 			menuTriggerRef.current = trigger;
@@ -1878,7 +2100,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var source = update && update.sourceKind;
 			var sourceText = source === "link" ? tr("localSource") : source === "release" ? tr("releaseSource") : source === "missing" ? tr("missingSource") : tr("unknownSource");
 			var release = update && update.release;
-			var control = update && (update.controlUrl || update.job && update.job.controlUrl);
 			var currentVersion = "v" + CLIENT_VERSION;
 			var version = mismatch ? tr("pendingUpdate") : currentVersion;
 			var detailsLabel = tr("versionDetails");
@@ -1910,9 +2131,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 						(source === "link" || update.relation === "newer") && update.relation !== "older" ? button("install", updatePhase === "preparing" ? tr("updatePreparing") : source === "link" ? tr("switchRelease") : tr("updateTo", { version: release.version }), prepareUpdate, locked || !update.canUpdate || updatePhase !== "") : null,
 						!update.canUpdate && update.capabilityReason ? h("div", { key: "reason", className: "am-help" }, update.capabilityReason) : null
 					]) : null,
-					validControlUrl(control) ? h("div", { key: "control", className: "am-update-result" }, [
-						h("a", { key: "link", href: control, target: "_blank", rel: "noopener noreferrer" }, tr("updateContinue")),
-						h("div", { key: "hint", className: "am-help" }, tr("updateHandoff"))
+					update && update.job ? h("div", { key: "jobPhase", className: "am-update-result" }, [
+						h("div", { key: "phase", role: "status" }, updatePhaseText(update.job.phase)),
+						h("div", { key: "observed", className: "am-help" }, observedText(update.job)),
+						button("open-update", update.job.busy ? tr("updateProgressTitle") : tr("updateProgressTitle"), function () { openUpdateProgress(); }, false)
 					]) : null,
 					update && update.job && update.job.error ? h("div", { key: "jobError", className: "am-warning-text", role: "status" }, update.job.error) : null
 				], "am-version-details")
@@ -2418,7 +2640,8 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			]),
 			confirmPanel(),
 			infoPanel(),
-			guidePanel()
+			guidePanel(),
+			updateDialog()
 		]);
 	}
 

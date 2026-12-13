@@ -931,18 +931,25 @@ test('recorded files load only on demand and use exact archived or quarantine id
   }
 });
 
-test('version label distinguishes runtime mismatch and a local source can explicitly switch at the same version', async () => {
+test('version label distinguishes runtime mismatch and a local source switches through an in-page confirmation', async () => {
   const mismatch = await renderPage(pageValues({ 19: { runtimeVersion: '0.2.6', installedVersion: '0.3.1', sourceKind: 'link' } }));
   assert.ok(textOf(mismatch).includes('更新待生效'));
   const calls = [], opened = [];
-  const controlUrl = 'http://localhost:3119/archived-manager/update-control/' + 'a'.repeat(48);
   const status = { ok: true, runtimeVersion: '0.3.1', installedVersion: '0.3.1', sourceKind: 'link', busy: false, canUpdate: true, job: null };
   const release = { id: 17, version: '0.3.1', htmlUrl: 'https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.3.1' };
+  const preparedJob = { id: 'job', phase: 'prepared', busy: false, targetVersion: '0.3.1', previousVersion: '0.3.1', previousKind: 'link', targetUrl: 'https://example.test/target.tgz', recoveryUrl: 'link:/tmp/source', installed: true, installationKnown: true, canRetry: false, canRestore: false };
+  const startedJob = { ...preparedJob, phase: 'installing', busy: true };
   const render = await pageRenderer(pageValues({ 19: status }), { window: { open: (...args) => opened.push(args), location: { origin: 'http://localhost:3119' } }, fetch: (url, options) => {
     calls.push({ url, body: options.body && JSON.parse(options.body) });
     if (url.endsWith('/check')) return response({ ...status, release, relation: 'same', checkedAt: 1793900000000 });
-    if (url.endsWith('/prepare')) return response({ ok: true, controlUrl, job: { id: 'job', phase: 'prepared', controlUrl } });
-    if (url.endsWith('/status')) return response(status);
+    if (url.endsWith('/prepare')) return response({
+      ok: true,
+      job: preparedJob,
+      confirmToken: 'a'.repeat(48),
+      confirmation: { targetVersion: '0.3.1', previousVersion: '0.3.1', previousKind: 'link', targetUrl: 'https://example.test/target.tgz', recoveryUrl: 'link:/tmp/source', strategy: 'tarball', warnings: [] },
+    });
+    if (url.endsWith('/update/start')) return response({ ok: true, job: startedJob });
+    if (url.endsWith('/update/status')) return response(status);
     throw new Error(url);
   } });
   buttonNamed(render(), '检查更新').props.onClick(event());
@@ -953,8 +960,22 @@ test('version label distinguishes runtime mismatch and a local source can explic
   buttonNamed(tree, '切换为发布版').props.onClick(event());
   await tick();
   assert.deepEqual(calls.find((call) => call.url.endsWith('/prepare')).body, { releaseId: 17, version: '0.3.1', switchFromLink: true });
-  assert.equal(opened[0][0], controlUrl);
-  assert.equal(findAll(render(), (node) => node.type === 'a' && node.props.href === controlUrl).length, 1, 'fallback link remains when popup is blocked');
+  assert.equal(opened.length, 0, 'the update flow never opens an external control page');
+  tree = render();
+  const dialog = findByClass(tree, 'am-update-modal');
+  assert.notEqual(dialog, undefined, 'the in-page confirmation dialog opens');
+  const dialogText = textOf(dialog);
+  assert.ok(dialogText.includes('确认在线更新'), dialogText);
+  assert.ok(dialogText.includes('目标 v0.3.1'), dialogText);
+  assert.ok(dialogText.includes('更新过程中请保持 DSH 运行'), dialogText);
+  buttonNamed(dialog, '开始更新').props.onClick(event());
+  await tick();
+  const startCall = calls.find((call) => call.url.endsWith('/update/start'));
+  assert.deepEqual(startCall.body, { jobId: 'job', confirmToken: 'a'.repeat(48) });
+  tree = render();
+  const progress = textOf(findByClass(tree, 'am-update-modal'));
+  assert.ok(progress.includes('正在安装目标版本'), progress);
+  assert.ok(progress.includes('在线更新'), progress);
 });
 
 test('update installation is unavailable during a data operation, during update, or when a downgrade would be required', async () => {
