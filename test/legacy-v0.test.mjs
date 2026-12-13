@@ -42,7 +42,7 @@ async function fixture(t) {
     sessionPersistence: { list: async () => [{ header: { id: A, cwd: workspace } }] },
     agents: { get: () => state.running ? { status: 'running' } : undefined },
     fs: { processPathFromHostPath: (path) => path, resolve: async (path) => resolve(path), processPath: (path) => path },
-    sessionController: { workspaceDesktop: () => ({ available: true }), async openWorkspacePath() { throw new Error('unused'); } },
+    desktopFiles: { canOpen: () => true, hostDesktop: () => ({ name: 'fixture', available: true, fileManager: 'finder' }), async open() { throw new Error('unused'); } },
   };
   return { home, dir, state, manager: createManager({ get: (name) => services[name] }, { lockFile: async () => {} }) };
 }
