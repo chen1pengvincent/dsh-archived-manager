@@ -211,6 +211,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		guideStep3: "3. 重新打开 DSH，回到「会话管理」。不要先打开要删除的会话。",
 		guideStep4: "4. 点击「重新检测」。若仍显示已加载，先打开另一个会话，再完全退出并重开，避免 DSH 启动时又加载它；锁释放后点「继续删除」，仍会先预览并二次确认。",
 		guideStep5: "5. 若仍提示被其他进程占用，按上方进程名和 PID 退出对应进程；不要手动删除 session.lock，锁由系统释放。",
+		guideLoopback: "说明：本插件只接受本机回环地址的请求。通过远程访问打开 DSH 时，会话管理操作会被拒绝；请在运行 DSH 的本机上操作。",
 		guideClose: "关闭",
 		guideRecheck: "重新检测",
 		guideContinue: "继续删除",
@@ -444,6 +445,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		guideStep3: "3. Reopen DSH and return to Session Manager. Do not open the session you want to delete.",
 		guideStep4: "4. Click Recheck. If it still says loaded, open a different session, then fully quit and reopen so DSH does not load it at startup. Once the lock is released, click Continue deletion; you will still see a preview and a second confirmation.",
 		guideStep5: "5. If another process still holds the lock, quit the process named above by PID. Do not delete session.lock manually; the OS releases the lock.",
+		guideLoopback: "Note: this plugin only accepts loopback requests. Session-management actions are refused when DSH is opened through remote access; use the machine that runs DSH.",
 		guideClose: "Close",
 		guideRecheck: "Recheck",
 		guideContinue: "Continue deletion",
@@ -1102,7 +1104,8 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					h("strong", { key: "steps-title", className: "am-guide-steps-title" }, tr("guideStepTitle")),
 					h("ol", { key: "steps", className: "am-guide-steps" }, [
 						tr("guideStep1"), tr("guideStep2"), tr("guideStep3"), tr("guideStep4"), tr("guideStep5")
-					].map(function (step, index) { return h("li", { key: index }, step); }))
+					].map(function (step, index) { return h("li", { key: index }, step); })),
+					h("p", { key: "loopback", className: "am-help am-guide-loopback" }, tr("guideLoopback"))
 				]),
 				h("div", { key: "actions", className: "am-modal-actions" }, [
 					h("button", { key: "guide-close", type: "button", ref: cancelRef, className: "am-btn", disabled: pendingBusy, onClick: function () { setGuide(null); } }, tr("guideClose")),

@@ -1,0 +1,234 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createManager } from '../lib/manager.js';
+import * as durable from '../lib/platform/durable-write.js';
+
+const A = 'session-11111111-1111-4111-8111-111111111111';
+const BATCH = '20261201-0000-a';
+
+async function makeHome(t) {
+  const home = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'am-migrate-')));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  return home;
+}
+
+async function writeJson(path, value) {
+  await fs.mkdir(join(path, '..'), { recursive: true });
+  await fs.writeFile(path, JSON.stringify(value));
+}
+
+async function seedLegacy(home, { batch = true } = {}) {
+  const legacy = join(home, 'archived-manager');
+  if (batch) {
+    const dir = join(legacy, 'trash', BATCH, A);
+    await fs.mkdir(dir, { recursive: true });
+    const manifest = {
+      version: 1,
+      batch: BATCH,
+      createdAt: 1,
+      entries: [{ id: A, original: join(home, 'sessions', '--p--', A), dir: A, bytes: 12, movedAt: 1, title: '归档会话' }],
+    };
+    await writeJson(join(legacy, 'trash', BATCH, 'manifest.json'), manifest);
+    await fs.writeFile(join(dir, 'session.v4.jsonl'), '{}\n');
+  }
+  await writeJson(join(legacy, 'archive-times.json'), { version: 2, initialized: true, times: { [A]: null }, updatedAt: 1 });
+  await writeJson(join(legacy, 'settings.json'), { version: 1, trashRetentionDays: 30, updatedAt: 1 });
+  await writeJson(join(legacy, 'pending-purges.json'), { version: 1, entries: [] });
+  await writeJson(join(legacy, 'update-state.json'), { schema: 1, receipt: null, job: null });
+  await fs.mkdir(join(legacy, 'update-cache'), { recursive: true });
+  await fs.writeFile(join(legacy, 'update-cache', 'release.tgz'), 'verified bytes');
+  await fs.writeFile(join(legacy, 'notes.txt'), 'unmanaged user file');
+  return legacy;
+}
+
+function categorizedCtx(home, archived = [A]) {
+  const state = { archived: [...archived] };
+  return {
+    state,
+    ctx: {
+      get(name) {
+        if (name === 'dshHomePath') return () => home;
+        if (name === 'dshPath') return (category, ...segments) => join(home, category, ...segments);
+        if (name === 'workspaceRegistry') {
+          return {
+            get archivedSessionIds() { return state.archived; },
+            list: () => [],
+            async unarchiveSession(id) { state.archived = state.archived.filter((value) => value !== id); },
+          };
+        }
+        return undefined;
+      },
+    },
+  };
+}
+
+async function readJson(path) { return JSON.parse(await fs.readFile(path, 'utf8')); }
+async function exists(path) { return fs.lstat(path).then(() => true, () => false); }
+
+test('a categorized host with no legacy state writes a complete marker and never creates the legacy root', async (t) => {
+  const home = await makeHome(t);
+  const { ctx } = categorizedCtx(home, []);
+  const manager = createManager(ctx, { lockFile: async () => {} });
+  await manager.ready;
+  assert.equal(manager.migration.status, 'complete');
+  const marker = await readJson(join(home, 'state', 'archived-manager', 'state-migration.json'));
+  assert.equal(marker.status, 'complete');
+  assert.equal(marker.from, join(home, 'archived-manager'));
+  assert.equal(await exists(join(home, 'archived-manager')), false);
+  assert.equal((await manager.list()).items.length, 0);
+});
+
+test('legacy documents, trash batches and cache migrate byte-identically under dshPath categories', async (t) => {
+  const home = await makeHome(t);
+  const legacy = await seedLegacy(home);
+  const originalManifest = await fs.readFile(join(legacy, 'trash', BATCH, 'manifest.json'));
+  const { ctx } = categorizedCtx(home);
+  const manager = createManager(ctx, { lockFile: async () => {} });
+  await manager.ready;
+  assert.equal(manager.migration.status, 'complete', JSON.stringify(manager.migration));
+  const targetTrash = join(home, 'data', 'archived-manager', 'trash', BATCH);
+  assert.deepEqual(await fs.readFile(join(targetTrash, 'manifest.json')), originalManifest, 'manifest bytes are copied unchanged');
+  assert.equal(await fs.readFile(join(targetTrash, A, 'session.v4.jsonl'), 'utf8'), '{}\n');
+  assert.equal(await fs.readFile(join(home, 'cache', 'archived-manager', 'update-cache', 'release.tgz'), 'utf8'), 'verified bytes');
+  assert.equal((await readJson(join(home, 'state', 'archived-manager', 'pending-purges.json'))).version, 1);
+  assert.equal((await readJson(join(home, 'state', 'archived-manager', 'update-state.json'))).schema, 1);
+  // The imported retention value is effective and the legacy file is gone.
+  assert.deepEqual(await manager.readSettings(), { trashRetentionDays: 30 });
+  assert.equal(await exists(join(legacy, 'settings.json')), false);
+  // User leftovers are never deleted; a pointer documents the new layout.
+  assert.equal(await fs.readFile(join(legacy, 'notes.txt'), 'utf8'), 'unmanaged user file');
+  assert.match(await fs.readFile(join(legacy, 'MOVED.txt'), 'utf8'), /state\/archived-manager/);
+  // The trash is visible through the migrated root.
+  const removed = await manager.listRemoved();
+  assert.equal(removed.length, 1);
+  assert.equal(removed[0].id, A);
+  // A second start is a no-op and keeps the marker.
+  const second = createManager(ctx, { lockFile: async () => {} });
+  await second.ready;
+  assert.equal(second.migration.status, 'complete');
+  assert.equal((await second.listRemoved()).length, 1);
+});
+
+test('an unverifiable batch stays in the legacy root, is surfaced read-only, and never aborts the migration', async (t) => {
+  const home = await makeHome(t);
+  const legacy = await seedLegacy(home);
+  // A stray sibling makes this batch unverifiable (must never be migrated/repaired).
+  await fs.writeFile(join(legacy, 'trash', BATCH, 'independent.txt'), 'keep');
+  const { ctx } = categorizedCtx(home);
+  const manager = createManager(ctx, { lockFile: async () => {} });
+  await manager.ready;
+  assert.equal(manager.migration.status, 'complete');
+  assert.equal(await fs.readFile(join(legacy, 'trash', BATCH, 'independent.txt'), 'utf8'), 'keep');
+  assert.equal(await exists(join(home, 'data', 'archived-manager', 'trash', BATCH)), false);
+  const removed = await manager.listRemoved();
+  assert.equal(removed.length, 1, 'batch is still resolved from the legacy root');
+  assert.equal(removed.warnings[0].batch, BATCH);
+  // Documents still migrated despite the batch warning.
+  assert.equal(await exists(join(home, 'state', 'archived-manager', 'archive-times.json')), true);
+});
+
+test('a corrupt state document is quarantined into backup and migration still completes', async (t) => {
+  const home = await makeHome(t);
+  const legacy = await seedLegacy(home, { batch: false });
+  await fs.writeFile(join(legacy, 'settings.json'), '{ broken');
+  const { ctx } = categorizedCtx(home, []);
+  const manager = createManager(ctx, { lockFile: async () => {} });
+  await manager.ready;
+  assert.equal(manager.migration.status, 'complete');
+  assert.deepEqual(await manager.readSettings(), { trashRetentionDays: 0 });
+  const backups = await fs.readdir(join(home, 'backup', 'archived-manager'));
+  assert.ok(backups.some((name) => name.startsWith('settings.corrupt-')));
+  assert.equal(await exists(join(legacy, 'settings.json')), false);
+});
+
+test('a crash mid-migration resumes from the journal after the process restarts', async (t) => {
+  const home = await makeHome(t);
+  await seedLegacy(home);
+  const { ctx } = categorizedCtx(home);
+  // Fail the first trash rename once to simulate a crash after the journal.
+  const originalRename = fs.rename;
+  let failed = false;
+  fs.rename = async (from, to) => {
+    if (!failed && String(from).includes('archived-manager') && String(from).includes('trash')) {
+      failed = true;
+      throw Object.assign(new Error('simulated crash'), { code: 'EIO' });
+    }
+    return originalRename(from, to);
+  };
+  let crashed;
+  try { crashed = createManager(ctx, { lockFile: async () => {} }); await crashed.ready; }
+  finally { fs.rename = originalRename; }
+  assert.equal(crashed.migration.status, 'failed');
+  const journal = await readJson(join(home, 'state', 'archived-manager', 'state-migration.json'));
+  assert.equal(journal.status, 'moving');
+  assert.ok(journal.items.some((item) => item.state === 'pending'));
+  // A later start resumes the journal instead of starting over.
+  const resumed = createManager(ctx, { lockFile: async () => {} });
+  await resumed.ready;
+  assert.equal(resumed.migration.status, 'complete', JSON.stringify(resumed.migration));
+  assert.equal(await exists(join(home, 'data', 'archived-manager', 'trash', BATCH, 'manifest.json')), true);
+  assert.equal((await resumed.listRemoved()).length, 1);
+});
+
+test('an EXDEV move falls back to verified copy + confined source removal', async (t) => {
+  const home = await makeHome(t);
+  const legacy = await seedLegacy(home);
+  const originalManifest = await fs.readFile(join(legacy, 'trash', BATCH, 'manifest.json'));
+  const { ctx } = categorizedCtx(home);
+  const originalRename = fs.rename;
+  fs.rename = async (from, to) => {
+    if (String(from).includes(join('trash', BATCH)) && String(to).includes(join('data', 'archived-manager'))) {
+      throw Object.assign(new Error('cross-device'), { code: 'EXDEV' });
+    }
+    return originalRename(from, to);
+  };
+  try {
+    const manager = createManager(ctx, { lockFile: async () => {} });
+    await manager.ready;
+    assert.equal(manager.migration.status, 'complete', JSON.stringify(manager.migration));
+  } finally { fs.rename = originalRename; }
+  const target = join(home, 'data', 'archived-manager', 'trash', BATCH);
+  assert.deepEqual(await fs.readFile(join(target, 'manifest.json')), originalManifest);
+  assert.equal(await fs.readFile(join(target, A, 'session.v4.jsonl'), 'utf8'), '{}\n');
+  assert.equal(await exists(join(legacy, 'trash', BATCH)), false, 'verified duplicate legacy batch is removed');
+});
+
+test('a stale migration lock left by a dead process is taken over', async (t) => {
+  const home = await makeHome(t);
+  await seedLegacy(home);
+  const writers = join(home, 'state', 'archived-manager', '.writers');
+  await fs.mkdir(writers, { recursive: true });
+  await fs.writeFile(join(writers, 'migration.lock'), '999999\n');
+  const { ctx } = categorizedCtx(home);
+  const started = Date.now();
+  const manager = createManager(ctx, { lockFile: async () => {} });
+  await manager.ready;
+  assert.equal(manager.migration.status, 'complete');
+  assert.ok(Date.now() - started < 5000, 'dead-holder takeover must not wait for the full lock timeout');
+  assert.equal(await exists(join(writers, 'migration.lock')), false);
+});
+
+test('a live concurrent migration lock leaves the legacy view readable and moves nothing', async (t) => {
+  const home = await makeHome(t);
+  const legacy = await seedLegacy(home);
+  const writers = join(home, 'state', 'archived-manager', '.writers');
+  await fs.mkdir(writers, { recursive: true });
+  const lockName = join(writers, 'migration');
+  let manager;
+  await durable.withFileLock(lockName, async () => {
+    manager = createManager(categorizedCtx(home).ctx, { lockFile: async () => {}, migrationLockWaitMs: 150 });
+    await manager.ready;
+  });
+  assert.equal(manager.migration.status, 'readonly');
+  assert.ok(manager.migration.warnings.some((warning) => /另一个进程/.test(warning.reason)));
+  // Legacy data remains authoritative and untouched while another process owns
+  // the migration lock.
+  assert.equal(await exists(join(legacy, 'archive-times.json')), true);
+  assert.equal(await exists(join(home, 'data', 'archived-manager', 'trash')), false);
+  assert.equal((await manager.listRemoved()).length, 1);
+  // The ledger and settings are still served from the legacy view.
+  assert.deepEqual(await manager.readSettings(), { trashRetentionDays: 30 });
+});
