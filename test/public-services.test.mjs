@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zstdCompressSync } from 'node:zlib';
 import { createManager } from '../lib/manager.js';
+import { sameLifecycle } from '../lib/sessions/projection-cache.js';
 
 const A = 'session-11111111-1111-4111-8111-111111111111';
 
@@ -290,4 +291,13 @@ test('config root overrides drive the categorized layout and migration source', 
   assert.equal(manager.migration.status, 'complete');
   assert.equal(await fs.lstat(join(customState, 'settings.json')).then(() => true, () => false), true);
   assert.deepEqual(await manager.readSettings(), { trashRetentionDays: 7 });
+});
+
+test('projection-cache lifecycle identity compares every released header field', () => {
+  const header = { version: 4, createdAt: 1700000000000, cwd: '/tmp/proj', isSeeded: false };
+  assert.equal(sameLifecycle(header, { ...header }), true);
+  for (const field of ['version', 'createdAt', 'cwd', 'isSeeded']) {
+    assert.equal(sameLifecycle(header, { ...header, [field]: field === 'isSeeded' ? true : header[field] + 1 }), false, field);
+  }
+  assert.equal(sameLifecycle(header, undefined), false);
 });

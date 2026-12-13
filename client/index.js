@@ -10,12 +10,17 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	var useEffect = React.useEffect;
 
 	var API = "/archived-manager";
-	var CLIENT_VERSION = "0.4.4";
+	var CLIENT_VERSION = "0.5.0";
 	var MAX_BATCH = 200;
 	var GUIDE_CODES = ["restart-required", "running", "occupied", "occupancy-unavailable"];
 	var LANG = typeof navigator !== "undefined" && navigator.language ? String(navigator.language).toLowerCase() : "";
 	var ZH = LANG.indexOf("zh") === 0;
 
+	/* ======================================================================
+	 * 1. i18n — dictionaries and translation helpers. Visible copy never
+	 *    bypasses the locale service; the DSH standard `t` prop overrides the
+	 *    module fallback when the slot provides it.
+	 * ==================================================================== */
 	var STR_ZH = {
 		section: "会话管理",
 		title: "会话管理",
@@ -112,7 +117,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		errExists: "原目录已存在，无法恢复",
 		errConfirm: "缺少确认",
 		errStorage: "文件操作失败",
-		errSchedule: "提醒停止失败",
 		errGeneric: "操作失败",
 		clearSelection: "取消选择",
 		details: "详情",
@@ -282,6 +286,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		retentionPreview: "按 {days} 天计算，当前有 {n} 条会话日志可以在保存时清理。",
 	};
 
+	/* --- English dictionary ------------------------------------------- */
 	var STR_EN = {
 		section: "Session Manager",
 		title: "Session Manager",
@@ -378,7 +383,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		errExists: "The original directory already exists; cannot restore",
 		errConfirm: "Confirmation is missing",
 		errStorage: "The file operation failed",
-		errSchedule: "Failed to stop reminders",
 		errGeneric: "The operation failed",
 		clearSelection: "Clear selection",
 		details: "Details",
@@ -553,6 +557,9 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	var translate = null;
 	var localeReady = false;
 
+	/* ======================================================================
+	 * 2. Formatting helpers — sizes, times and relative ages.
+	 * ==================================================================== */
 	function tr(key, vars) {
 		var text;
 		if (translate) {
@@ -595,6 +602,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		}
 	}
 
+	/* ======================================================================
+	 * 3. Data client — same-origin JSON calls with the plugin CSRF header and
+	 *    normalized {code, message} failures.
+	 * ==================================================================== */
 	function request(path, body) {
 		var options = { headers: { "x-archived-manager": "1" }, credentials: "same-origin" };
 		if (body !== undefined) {
@@ -644,7 +655,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			exists: "errExists",
 			confirm: "errConfirm",
 			storage: "errStorage",
-			schedule: "errSchedule",
 			occupied: "errOccupied",
 			"restart-required": "errRestartRequired",
 		};
@@ -657,6 +667,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		return tr("errGeneric");
 	}
 
+	/* ======================================================================
+	 * 4. State/model selectors — pure helpers over the host list payload
+	 *    (capabilities, targets, filtering, sorting, selection).
+	 * ==================================================================== */
 	function capability(item, action) {
 		if (item.running) return { code: "running" };
 		if (item.capabilities && Object.prototype.hasOwnProperty.call(item.capabilities, action)) return item.capabilities[action];
@@ -669,14 +683,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	}
 
 	function summarize(results) {
-		var summary = { ok: 0, fail: 0, partial: 0, skip: 0, bytes: 0, reminders: 0, failures: [], successes: [], warnings: [] };
+		var summary = { ok: 0, fail: 0, partial: 0, skip: 0, bytes: 0, failures: [], successes: [], warnings: [] };
 		(Array.isArray(results) ? results : []).forEach(function (result) {
 			if (result && result.ok === true) {
 				summary.ok += 1;
 				summary.successes.push(result);
 				if (result.warning) summary.warnings.push(result);
 				summary.bytes += Number(result.bytes) || 0;
-				summary.reminders += Number(result.reminders) || 0;
 			} else {
 				if (result && result.partial) summary.partial += 1;
 				else if (result && result.skipped) summary.skip += 1;
@@ -686,6 +699,9 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		});
 		return summary;
 	}
+	/* ======================================================================
+	 * 5. Presentation — CSS tokens, a11y helpers and small primitives.
+	 * ==================================================================== */
 	var CSS = [
 		".am-page{--am-text-primary:var(--dsw-alias-label-primary,#0f1115);--am-text-secondary:var(--dsw-alias-label-secondary,#545557);--am-text-tertiary:var(--dsw-alias-label-tertiary,#65676b);--am-surface:var(--dsw-alias-bg-layer-1,#fff);--am-accent:var(--dsw-static-blue-600,#2563eb);--am-accent-soft:rgba(37,99,235,.09);--am-success:#147d45;--am-danger:#b42318;--am-warning:#a15c00;display:flex;flex-direction:column;gap:20px;max-width:1080px;padding:6px 0 40px;font-size:13px;color:var(--am-text-primary)}",
 		".am-title{font-size:18px;line-height:1.4;font-weight:600}",
@@ -809,17 +825,39 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		"@media (max-width:520px){.am-modal-backdrop{padding:12px}.am-version-line{gap:5px}.am-version-label{width:56px}.am-version-line .am-btn{padding-inline:8px}}",
 	].join("\n");
 
-	var stylesInjected = false;
-	function injectStyles() {
-		if (stylesInjected || typeof document === "undefined") return;
-		stylesInjected = true;
-		var style = document.createElement("style");
-		style.setAttribute("data-dsh-archived-manager", "1");
-		style.textContent = CSS;
-		document.head.appendChild(style);
+	/**
+	 * Inject the plugin stylesheet once per plugin fiber. The returned remover is
+	 * registered through `ctx.effect`, so an HMR unload or disable removes the
+	 * exact element instead of leaving a module-global singleton behind.
+	 */
+	function injectStyles(ctx) {
+		if (typeof document === "undefined") return;
+		var apply = function () {
+			var style = document.createElement("style");
+			style.setAttribute("data-dsh-archived-manager", "1");
+			style.textContent = CSS;
+			document.head.appendChild(style);
+			return function () {
+				if (style && style.parentNode) style.parentNode.removeChild(style);
+			};
+		};
+		try {
+			if (ctx && typeof ctx.effect === "function") ctx.effect(apply, "archived-manager: styles");
+			else apply();
+		} catch (error) {
+			try { apply(); } catch (ignored) { /* no DOM in this shell */ }
+		}
 	}
+	/* ======================================================================
+	 * 6. Views — the settings.section page: data loading, selection, dialogs,
+	 *    in-page self-update confirmation/progress and the workbench rows.
+	 * ==================================================================== */
 	function Page(props) {
 		if (props && typeof props.t === "function") translate = props.t;
+		// DSH passes the standard `useTheme` slot prop. The stylesheet already
+		// follows the host `--dsw-*` tokens via body[data-ds-dark-theme], so the
+		// snapshot only labels the root (keeps the current look, no extra UI).
+		var themeSnapshot = props && typeof props.useTheme === "function" ? props.useTheme() : null;
 		var tabState = useState("archived");
 		var tab = tabState[0];
 		var setTab = tabState[1];
@@ -1464,9 +1502,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			return tr(label, { reason: failure.error || reason });
 		}
 
-		function reminderText(count) {
-			return count > 0 ? tr("toastReminders", { n: count }) : "";
-		}
 
 		function finish(summary, meta) {
 			actionRef.current = false;
@@ -1563,7 +1598,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				unarchive: "toastUnarchive", hide: "toastHide", purge: "toastPurge", cleanup: "toastCleanup",
 				restore: "toastRestore", discard: "toastDiscard", empty: "toastDiscard", repair: "toastRepair"
 			};
-			return tr(labels[kind], { n: summary.ok, size: fmtSize(summary.bytes) }) + reminderText(summary.reminders);
+			return tr(labels[kind], { n: summary.ok, size: fmtSize(summary.bytes) });
 		}
 
 		function runPlan(plan) {
@@ -2611,7 +2646,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			{ id: "archived", label: tr("tabArchived") + " (" + items.length + ")" },
 			{ id: "removed", label: removedWarnings.length ? tr("knownTabCount", { label: tr("tabRemoved"), n: removed.length }) : tr("tabRemoved") + " (" + removed.length + ")" }
 		];
-		return h("div", { className: "am-page", "aria-busy": busy || Boolean(update && update.busy) }, [
+		return h("div", {
+			className: "am-page", "aria-busy": busy || Boolean(update && update.busy),
+			"data-am-color-scheme": themeSnapshot && typeof themeSnapshot === "object" ? (themeSnapshot.colorScheme || themeSnapshot.theme || null) : null
+		}, [
 			h("div", { key: "head", className: "am-head" }, [
 				h("div", { key: "text", className: "am-head-text" }, [h("div", { key: "title", className: "am-title" }, tr("title")), h("div", { key: "sub", className: "am-sub" }, tr("subtitle"))]),
 				versionPanel(),
@@ -2645,6 +2683,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		]);
 	}
 
+	/* ======================================================================
+	 * 7. Plugin registration — locale dictionaries, settings.section slot and
+	 *    the owned style element (both disposed with the Cordis effect).
+	 * ==================================================================== */
 	/**
 	 * Register the plugin-owned dictionaries with DSH's locale service. The
 	 * active UI language then follows Settings → General, not the Electron
@@ -2679,7 +2721,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	 * alone instead of failing the whole plugin.
 	 */
 	function install(ctx) {
-		injectStyles();
+		injectStyles(ctx);
 		try {
 			var locale = ctx.locale;
 			if (!locale && typeof ctx.get === "function") {

@@ -4,10 +4,13 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { apply, name } from '../lib/index.js';
+import { apply, name, Config } from '../lib/index.js';
 
 test('the plugin entry registers all exact routes once webServer is available', async (t) => {
   assert.equal(name, 'archived-manager');
+  assert.equal(typeof Config['~standard'].validate, 'function');
+  assert.deepEqual(Config['~standard'].validate({ stateRoot: '/tmp/am-state' }).value, { stateRoot: '/tmp/am-state' });
+  assert.equal(Config['~standard'].validate({ stateRoot: 'relative/path' }).issues.length, 1);
   const registered = [];
   const seen = new Set();
   const home = await mkdtemp(join(tmpdir(), 'am-entry-'));

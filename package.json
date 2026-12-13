@@ -76,6 +76,9 @@
     "dsh": "^0.3.0-rc.1"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:matrix": "node scripts/dev/test-matrix.mjs",
+    "pack:local": "node scripts/dev/pack.mjs",
+    "verify:local": "node scripts/dev/verify.mjs"
   }
 }

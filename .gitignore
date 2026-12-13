@@ -4,3 +4,5 @@ INSTALL-STATE.md
 *.bak-*
 *.log
 *.tgz
+# Local build artifacts produced by scripts/dev/pack.mjs (never committed)
+.local-builds/
