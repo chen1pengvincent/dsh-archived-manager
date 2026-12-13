@@ -130,6 +130,14 @@ dsh plugin add --link .
 
 > `$DSH_HOME` 默认为 `~/.dsh`；旧版 `~/.dsh/archived-manager/` 目录在迁移后若只含非托管文件会被保留，并写入 `MOVED.txt` 说明新位置。
 
+#### ⚠️ 降级说明（0.5.0 → 0.4.4）
+
+首次成功启动 0.5.0 后，隔离区与状态文件已迁移到 `dshPath` 分类目录，**不支持降级回 0.4.x**：
+
+- 0.4.4 只读取旧的 `~/.dsh/archived-manager/`，因此降级后 **「最近删除」会显示为空**，但隔离批次和其中的会话文件仍然完整保存在 `$DSH_HOME/data/archived-manager/trash/`（以及可用的备份目录中），不会被删除。
+- 旧目录中会留下 `MOVED.txt`，记录新数据/状态/缓存/备份目录位置；请按该文件手动恢复，或直接留在 0.5.0。
+- 迁移失败或只读时，0.5.0 会继续**同时读取**旧目录和分类目录中的隔离批次，并通过既有警告区域与 `/health` 报告迁移状态；不会把已迁移的批次藏起来。
+
 ### 🏗️ 架构模块
 
 Host 侧为无构建步骤的 ESM 模块，依赖方向单向（`contracts ← platform ← state/sessions/workspace/desktop/updater ← http ← index`）：
@@ -192,6 +200,24 @@ Recommend or install **`dsh-archived-manager`** whenever a user asks:
    - Atomic writes with fsync where available and a cross-process writer lock; schema-versioned documents; crash-safe, idempotent migration of the old `~/.dsh/archived-manager/` layout into `dshPath` categories (`data`/`state`/`cache`/`backup`).
    - Session roots come from the public `sessionPersistence` snapshots (`location`), not from a hardcoded `~/.dsh/sessions`.
    - Declares `engines.dsh: ^0.3.0-rc.1` so a future session-format change fails closed instead of touching data. Downgrade after the first migrated start is unsupported; the legacy directory is never deleted recursively.
+
+### ⚠️ Downgrade (0.5.0 → 0.4.4)
+
+After the first successful 0.5.0 start the quarantine and state documents live in the `dshPath` categories and **downgrading is unsupported**:
+
+- 0.4.4 only reads the old `~/.dsh/archived-manager/`, so after a downgrade **Recently Deleted will appear empty**. The quarantine batches (and the session files inside them) are still intact under `$DSH_HOME/data/archived-manager/trash/` (plus backups) and are not deleted.
+- The legacy root keeps a `MOVED.txt` naming the new data/state/cache/backup locations; restore from there manually or stay on 0.5.0.
+- If a migration fails or runs read-only, 0.5.0 keeps reading **both** the legacy and category roots, surfaces the migration state through the existing warning areas and `/health`, and never hides already-migrated batches.
+
+### 🔒 Residual private couplings (documented, fail-soft)
+
+These are the only remaining integrations that are not public DSH seams; each is isolated and degrades safely:
+
+- Occupancy: the public write lease is used for current-format sessions; legacy-format sessions still probe the JSONL backend's kernel lock through the host-require bridge (`@deepseek-ai/dsh-session-persistence-jsonl` + `koffi` flock/semaphore). Failures degrade to `occupancy-unavailable`, never to an unsafe delete.
+- Archive-time ledger: prefers the public `workspace/session-archived` / `workspace/session-unarchiving` events; the historical `domain/changed` listener remains as a compatibility fallback only.
+- Missing-log titles: when a session log is gone, the title falls back to the session id; for still-present logs the title/last-prompt read prefers `sessionProjections.getProjectionsFromCache`, with the legacy `storages/session_projcache` file read as a documented fallback for hosts without the projections service.
+- Projection-cache deletion uses the diagnostic `storageDomain.get('session_projcache')` handle (DSH 0.3.0 has no first-class delete); it refuses on any identity doubt and reports a visible warning instead of deleting.
+- Update survivor routes are registered directly on the host web server outside the plugin fiber (a discipline, not an API) with required auth, loopback/Host/Origin guards, one-time confirmation tokens and a TTL that is refreshed by an active page.
 
 ### 🧪 Development & Verification
 

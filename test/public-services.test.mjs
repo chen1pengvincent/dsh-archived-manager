@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zstdCompressSync } from 'node:zlib';
 import { createManager } from '../lib/manager.js';
-import { sameLifecycle } from '../lib/sessions/projection-cache.js';
+import { createProjectionCache, sameLifecycle } from '../lib/sessions/projection-cache.js';
+import { createListing } from '../lib/sessions/listing.js';
 
 const A = 'session-11111111-1111-4111-8111-111111111111';
 
@@ -300,4 +301,106 @@ test('projection-cache lifecycle identity compares every released header field',
     assert.equal(sameLifecycle(header, { ...header, [field]: field === 'isSeeded' ? true : header[field] + 1 }), false, field);
   }
   assert.equal(sameLifecycle(header, undefined), false);
+});
+
+test('diagnose reports a free or external lock and never leaks an unexpected internal error', async () => {
+  const base = {
+    catalog: {
+      COLD_TITLE_BUDGET: 1024,
+      sessionDirs: async () => new Map(),
+      locate: async () => '/tmp/home/sessions/--p--/' + A,
+      snapshots: async () => new Map(),
+      metadataOf: async () => ({}),
+      sessionLogStats: async () => ({ bytes: 0, sizeKnown: true }),
+      createWorkspaceLookup: () => () => ({}),
+      attachmentStats: async () => ({ bytes: 0, files: 0 }),
+    },
+    registry: { archivedSet: () => new Set([A]), agentOf: () => undefined, residentSession: async () => false },
+    trash: { listRemoved: async () => Object.assign([], { warnings: [] }), getEntry: async () => ({ directory: '/tmp/home/sessions/--p--/' + A }) },
+    support: {
+      blocked: (code, reason) => ({ code, reason }),
+      unfinished: () => false,
+      activityOf: async () => true,
+      activitiesOf: async () => [],
+      lockHolder: async (path) => ({ pid: 4242, name: 'DSH', self: false, path }),
+      diskCapability: () => true,
+      normalizeDiagnose: (input) => input.map((value) => (typeof value === 'string' ? { id: value } : value)),
+    },
+    layout: { home: '/tmp/home' },
+    syncArchiveTimes: async () => ({}),
+  };
+  const free = createListing({ ...base, occupancy: { lockStatus: async () => ({ state: 'free', path: '/tmp/lock' }) } });
+  const freeReport = await free.diagnose([A]);
+  assert.equal(freeReport.items[0].state, 'free');
+  const busy = createListing({ ...base, occupancy: { lockStatus: async () => ({ state: 'busy', path: '/tmp/lock' }) } });
+  const external = await busy.diagnose([A]);
+  assert.equal(external.items[0].state, 'external');
+  assert.equal(external.items[0].holder.pid, 4242);
+  const broken = createListing({ ...base, occupancy: { lockStatus: async () => { throw new TypeError('home is not defined'); } } });
+  const unknown = await broken.diagnose([A]);
+  assert.equal(unknown.items[0].state, 'unknown');
+  assert.equal(unknown.items[0].lock.reason, undefined, 'unexpected internal messages never reach the UI');
+});
+
+test('a sessionPersistence.stat failure is unconfirmed, never missing, and blocks cleanup', async (t) => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'sessions', '--proj--', A);
+  const header = await writeLog(dir);
+  f.ctx.get = ((get) => (name) => name === 'sessionPersistence'
+    ? {
+      async stat() { throw new Error('backend temporarily unavailable'); },
+      async list() { return [{ header, location: { kind: 'jsonl', path: join(dir, 'session.v4.jsonl.zstd') } }]; },
+    }
+    : get(name))(f.ctx.get);
+  const manager = createManager(f.ctx, { lockFile: async () => {} });
+  const report = await manager.list();
+  assert.equal(report.items[0].missing, false, 'a stat failure is not "missing"');
+  assert.equal(report.items[0].protected, true);
+  assert.equal(report.items[0].capabilities.purge.code, 'protected-content');
+  assert.equal(report.items[0].capabilities.unarchive.code, 'protected-content');
+  const preview = await manager.preview({ action: 'purge', ids: [A] });
+  assert.equal(preview.targets.length, 0);
+  assert.equal(preview.blocked[0].code, 'protected-content');
+  const forget = await manager.forget([A]);
+  assert.equal(forget[0].ok, false, 'cleanup cannot clear the registration');
+  assert.deepEqual(f.reg.state.archived, [A]);
+  assert.equal(await fs.lstat(join(dir, 'session.v4.jsonl.zstd')).then(() => true, () => false), true);
+});
+
+test('projection-cache cleanup refuses a header whose id differs from the deletion target', async () => {
+  const deleted = [];
+  const cache = createProjectionCache({
+    ctx: { get: (name) => (name === 'sessionProjections' ? { getProjectionsFromCache: () => ({ values: { title: 't' } }) } : undefined) },
+    registry: { agentOf: () => undefined, residentSession: async () => false },
+  });
+  const result = await cache.cleanup(A, { id: 'session-99999999-9999-4999-8999-999999999999', version: 4, createdAt: 1, cwd: '/tmp', isSeeded: false });
+  assert.equal(result.status, 'skipped');
+  assert.match(result.warning, /会话头与目标不一致/);
+  assert.deepEqual(deleted, []);
+});
+
+test('restore after a sessionsRoot change returns a clear migration-required refusal', async (t) => {
+  const f = await fixture(t);
+  const dir = join(f.home, 'sessions', '--proj--', A);
+  const header = await writeLog(dir);
+  f.ctx.get = ((get) => (name) => name === 'sessionPersistence'
+    ? {
+      async stat() { return fs.lstat(join(dir, 'session.v4.jsonl.zstd')).then(() => ({ header, location: { kind: 'jsonl', path: join(dir, 'session.v4.jsonl.zstd') } }), () => undefined); },
+      async list() { return [{ header, location: { kind: 'jsonl', path: join(dir, 'session.v4.jsonl.zstd') } }]; },
+    }
+    : get(name))(f.ctx.get);
+  const first = createManager(f.ctx, { lockFile: async () => {} });
+  assert.equal((await first.hide([A]))[0].ok, true);
+  const removed = await first.listRemoved();
+  assert.equal(removed.length, 1);
+  const otherRoot = join(f.home, 'other-sessions');
+  await fs.mkdir(otherRoot, { recursive: true });
+  const second = createManager(f.ctx, { lockFile: async () => {}, sessionsRoot: otherRoot });
+  const preview = await second.preview({ action: 'restore', items: [{ id: A, batch: removed[0].batch }] });
+  assert.equal(preview.targets.length, 0);
+  assert.equal(preview.blocked[0].code, 'migration-required');
+  assert.match(preview.blocked[0].reason, /原会话目录已变化/);
+  const results = await second.restore([{ id: A, batch: removed[0].batch }], 'missing-token').catch((error) => [{ ok: false, code: error.code }]);
+  assert.equal(results[0].ok, false);
+  assert.equal(await fs.lstat(join(f.home, 'data', 'archived-manager', 'trash', removed[0].batch)).then(() => true, () => false), true);
 });

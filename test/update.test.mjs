@@ -139,8 +139,10 @@ async function fixture(t, config = {}) {
   let runtimeVersion = row.version;
   let updater;
   let options;
+  let dynamicLayout;
   options = {
     home, pluginManager, webServer, runtimeVersion, enterUpdate, fetchImpl,
+    getLayout: () => dynamicLayout,
     ...(config.controlTtlMs ? { controlTtlMs: config.controlTtlMs } : {}),
   };
   function restartRuntime(version) {
@@ -205,6 +207,7 @@ async function fixture(t, config = {}) {
     set blockInstall(value) { blockInstall = value; },
     set gateBusy(value) { gateBusy = value; },
     set row(value) { row = value; },
+    setLayout(layout) { dynamicLayout = layout; },
     restart,
   };
 }
@@ -481,4 +484,68 @@ test('only the current idle attachment releases the process registry on unload',
   f.updater.closeSurvivors();
   newer.detach();
   assert.equal(registry().has(key), false);
+});
+
+test('the updater follows the effective layout after a failed migration falls back to legacy', async (t) => {
+  const f = await fixture(t);
+  const categoryState = join(f.home, 'state', 'archived-manager', 'update-state.json');
+  const categoryCache = join(f.home, 'cache', 'archived-manager', 'update-cache');
+  f.setLayout({ updateStatePath: categoryState, updateCacheRoot: categoryCache });
+  const prepared = await f.prepare();
+  assert.equal(await fs.lstat(categoryState).then(() => true, () => false), true, 'the job uses the category state path');
+  assert.ok((await fs.readdir(categoryCache)).length > 0, 'the verified tarball is cached in the category path');
+  const legacyState = join(f.home, 'archived-manager', 'update-state.json');
+  assert.equal(await fs.lstat(legacyState).then(() => true, () => false), false);
+  assert.equal(typeof prepared.confirmToken, 'string');
+  // A failed migration makes the manager's effective layout legacy; a reloaded
+  // updater must read/write the same document the store uses.
+  f.setLayout({ updateStatePath: legacyState, updateCacheRoot: join(f.home, 'archived-manager', 'update-cache') });
+  const reloaded = await f.restart(f.row.version);
+  const view = await reloaded.status();
+  assert.equal(view.job, null, 'the legacy location has no job yet');
+  await reloaded.check();
+  const second = await reloaded.prepare({ releaseId: 30, version: '0.3.0', switchFromLink: false });
+  assert.equal(await fs.lstat(legacyState).then(() => true, () => false), true);
+  assert.equal(typeof second.confirmToken, 'string');
+});
+
+test('a refused start keeps the confirmation token usable after the installation returns to the confirmed state', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  const confirmed = { ...f.row };
+  f.row = { ...confirmed, version: '0.0.0' };
+  const refused = await f.start(prepared);
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, 'installation-changed');
+  assert.deepEqual(f.operations, [], 'nothing was removed');
+  f.row = confirmed;
+  const retried = await f.start(prepared);
+  assert.equal(retried.status, 202, JSON.stringify(retried.body));
+  await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
+  assert.deepEqual(f.operations, ['remove', 'install']);
+});
+
+test('the survivor start route rejects unknown body fields with 400', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  const response = await fetch(`${f.origin}/archived-manager/update/start`, {
+    method: 'POST',
+    headers: { origin: f.origin, 'content-type': 'application/json', 'x-archived-manager': '1' },
+    body: JSON.stringify({ jobId: prepared.job.id, confirmToken: prepared.confirmToken, spec: 'other-package' }),
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(f.operations, []);
+});
+
+test('polling keeps the survivor status route alive past the idle TTL', async (t) => {
+  const f = await fixture(t, { controlTtlMs: 140 });
+  const prepared = await f.prepare();
+  await f.start(prepared);
+  await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
+  for (let index = 0; index < 5; index += 1) {
+    await new Promise((done) => setTimeout(done, 60));
+    assert.equal((await f.rawStatus()).status, 200, 'an actively polled page keeps the route alive');
+  }
+  await new Promise((done) => setTimeout(done, 320));
+  assert.equal((await f.rawStatus()).status, 404, 'after the page stops polling the route expires');
 });

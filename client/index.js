@@ -555,7 +555,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	var STR = ZH ? STR_ZH : STR_EN;
 	var LOCALE_NS = "archivedManager";
 	var translate = null;
-	var localeReady = false;
 
 	/* ======================================================================
 	 * 2. Formatting helpers — sizes, times and relative ages.
@@ -2698,14 +2697,16 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	 * renderer's navigator language.
 	 */
 	function setupLocale(ctx, locale) {
-		if (localeReady || !locale || typeof locale.register !== "function") return false;
+		// No module-global "already registered" flag: every plugin apply registers
+		// through its own effect (disposed on unload) and rebinds the namespace,
+		// so HMR reloads cannot leave a stale dictionary or a dead binding.
+		if (!locale || typeof locale.register !== "function") return false;
 		try {
 			var register = function () {
 				return locale.register(LOCALE_NS, { zh: STR_ZH, en: STR_EN });
 			};
 			if (typeof ctx.effect === "function") ctx.effect(register, "archived-manager: dictionaries");
 			else register();
-			localeReady = true;
 			if (typeof locale.bind === "function") translate = locale.bind(LOCALE_NS);
 			return true;
 		} catch (error) {
