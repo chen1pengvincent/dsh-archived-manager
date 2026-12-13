@@ -8,7 +8,7 @@ test('package exposes localized plugin metadata and the DSH bundle contract', as
   const pkg = await readJson('../package.json');
   const en = await readJson('../locale/en.json');
   const zh = await readJson('../locale/zh.json');
-  assert.equal(pkg.version, '0.4.4');
+  assert.equal(pkg.version, '0.5.0');
   assert.deepEqual(pkg.dsh, {
     bundle: { patch: './cordis.patch.yml' },
     client: { platform: 'web' },
@@ -19,6 +19,7 @@ test('package exposes localized plugin metadata and the DSH bundle contract', as
   assert.equal(pkg.exports['./locale/zh.json'], './locale/zh.json');
   assert.equal(en.meta.title, 'Session Manager');
   assert.equal(zh.meta.title, '会话管理');
+  assert.deepEqual(pkg.engines, { node: '>=24', dsh: '^0.3.0-rc.1' });
   assert.ok(en.meta.description);
   assert.ok(zh.meta.description);
 });

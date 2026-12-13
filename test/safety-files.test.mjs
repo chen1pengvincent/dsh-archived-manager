@@ -124,6 +124,45 @@ test('file details index only the newest generation while validating older logs'
   await assert.rejects(details, { code: 'protected-content' });
 });
 
+test('apply_patch diffs are recorded alongside write/edit paths, deduped and error results ignored', async (t) => {
+  const rows = [
+    event('tool/call', { turn: 1, callId: 'c1', name: 'apply_patch', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c1' }, isError: false },
+      meta: { stopped: false, diffs: [{ path: '/fixture/created.ts' }, { path: '/fixture/updated.ts' }] },
+    }, { surfaceOp: 'append' }),
+    // A stopped patch lists only completed/failed operations whose target is known.
+    event('tool/call', { turn: 1, callId: 'c2', name: 'apply_patch', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c2' }, isError: false },
+      meta: { stopped: true, diffs: [{ path: '/fixture/created.ts' }] },
+    }, { surfaceOp: 'append' }),
+    event('tool/call', { turn: 1, callId: 'c3', name: 'write', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c3' }, isError: false },
+      meta: { path: '/fixture/written.ts' },
+    }, { surfaceOp: 'append' }),
+    event('tool/call', { turn: 1, callId: 'c4', name: 'apply_patch', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c4' }, isError: true },
+      meta: { stopped: false, diffs: [{ path: '/fixture/failed.ts' }] },
+    }, { surfaceOp: 'append' }),
+  ];
+  const f = await fixture(t, [A], rows);
+  const [summary] = (await inspectSession(f.home, f.dir(), A, { includeRecordedFiles: true })).logs;
+  const byPath = new Map(summary.recordedFiles.map((file) => [file.path, file]));
+  assert.deepEqual([...byPath.keys()].sort(), ['/fixture/created.ts', '/fixture/updated.ts', '/fixture/written.ts']);
+  assert.deepEqual(byPath.get('/fixture/created.ts').sources, ['apply_patch']);
+  assert.deepEqual(byPath.get('/fixture/written.ts').sources, ['write']);
+  assert.equal(byPath.has('/fixture/failed.ts'), false);
+  const page = await f.manager.files({ id: A });
+  assert.deepEqual(page.files.map((file) => file.path).sort(), [...byPath.keys()].sort());
+});
+
 test('a single compressed frame containing header and events is preserved by cleanup', async (t) => {
   const f = await fixture(t);
   const malformedContainer = zstdCompressSync([

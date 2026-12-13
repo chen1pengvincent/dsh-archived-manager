@@ -88,6 +88,16 @@ test('legacy v0 rejects a packed row whose covered range does not line up', () =
   assert.throws(() => decodeLog(legacyLog(HEADER, badDt), 'session.jsonl.zstd', A), { code: 'protected-content' });
 });
 
+test('released side and rewind session origins are accepted while unknown origins stay protected', () => {
+  assert.equal(decodeLog(legacyLog({ ...HEADER, origin: 'side' }, ROWS), 'session.jsonl.zstd', A).header.origin, 'side');
+  assert.equal(decodeLog(legacyLog({ ...HEADER, origin: 'rewind' }, ROWS), 'session.jsonl.zstd', A).header.origin, 'rewind');
+  assert.equal(decodeLog(legacyLog({ ...HEADER, origin: 'subagent' }, ROWS), 'session.jsonl.zstd', A).header.origin, 'subagent');
+  assert.throws(
+    () => decodeLog(legacyLog({ ...HEADER, origin: 'future-origin' }, ROWS), 'session.jsonl.zstd', A),
+    { code: 'protected-content' },
+  );
+});
+
 test('purge deletes a legacy v0 session that has no isSeeded header field', async (t) => {
   const f = await fixture(t);
   const review = await f.manager.preview({ action: 'purge', ids: [A] });

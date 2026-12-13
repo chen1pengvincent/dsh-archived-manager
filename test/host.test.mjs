@@ -320,14 +320,14 @@ test('unarchive uses the native registry action, leaves files in place and forge
   assert.equal(registry.archivedSessionIds.length, 0);
 });
 
-test('unarchive refuses a record whose files are gone', async () => {
+test('unarchive clears a record whose files are gone, matching native DSH semantics', async () => {
   const home = await makeHome([]);
   const { ctx, calls } = fakeCtx(home, [C]);
   const manager = createManager(ctx);
   const results = await manager.unarchive([C]);
-  assert.equal(results[0].ok, false);
-  assert.equal(results[0].code, 'files-missing');
-  assert.deepEqual(calls.unarchive, []);
+  assert.equal(results[0].ok, true);
+  assert.equal(results[0].action, 'unarchive');
+  assert.deepEqual(calls.unarchive, [C]);
 });
 
 test('discard permanently removes one quarantine entry only after confirmation', async () => {

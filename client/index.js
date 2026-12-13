@@ -1756,7 +1756,9 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var actions = item.running
 				? [h("span", { key: "running-locked", className: "am-help" }, tr("runningLocked")), restartButton].filter(Boolean)
 				: item.missing
-				? [actionButton(item, "cleanup", "cleanup", "cleanup"), repairInRemoved].filter(Boolean)
+				? /* A missing log keeps the native unarchive path: it only edits the
+				     archive registration, so the stale record can return to the sidebar
+				     or be cleared explicitly. */ [actionButton(item, "unarchive", "unarchive", "unarchive", true), actionButton(item, "cleanup", "cleanup", "cleanup"), repairInRemoved].filter(Boolean)
 				: [
 					restartButton,
 					repairInRemoved,
