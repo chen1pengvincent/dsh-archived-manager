@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { CODES } from '../lib/contracts/codes.js';
 
 function makeReact(values) {
   let index = 0, refIndex = 0, effectIndex = 0;
@@ -37,7 +38,7 @@ async function loadClient(react, language = 'zh-CN', extras = {}) {
     if (name === 'react') return react;
     throw new Error('unexpected require: ' + name);
   };
-  const { window: extraWindow, document: extraDocument, ...globals } = extras;
+  const { window: extraWindow, document: extraDocument, navigator: _navigator, ...globals } = extras;
   const sandbox = {
     window: { __ModuleLoader__: { load(entry) { captured = entry.factory(fakeRequire); } }, ...extraWindow },
     document: {
@@ -136,14 +137,38 @@ function pageValues(overrides) {
     null, '', {}, null, '', 0, '', [],
     [], false, null,
   ];
-  return base.map((value, index) => Object.prototype.hasOwnProperty.call(overrides, index) ? overrides[index] : value);
+  const values = base.map((value, index) => Object.prototype.hasOwnProperty.call(overrides, index) ? overrides[index] : value);
+  for (const key of Object.keys(overrides)) {
+    const index = Number(key);
+    if (Number.isInteger(index) && index >= values.length) values[index] = overrides[key];
+  }
+  return values;
 }
 
 async function pageRenderer(values, extras = {}) {
   const react = makeReact(values);
-  const client = await loadClient(react, 'zh-CN', extras);
+  const client = await loadClient(react, extras.navigator || 'zh-CN', extras);
   let component;
-  client.apply({
+  let activeLocale = extras.locale;
+  const dictionaries = {};
+  const locale = extras.locale === undefined ? undefined : {
+    register(ns, dictionary) {
+      dictionaries[ns] = dictionary;
+      return () => {};
+    },
+    bind(ns) {
+      return (key, vars) => {
+        const dictionary = dictionaries[ns] && dictionaries[ns][activeLocale];
+        let text = dictionary && dictionary[key];
+        if (typeof text !== 'string') return key;
+        if (vars) {
+          for (const [name, value] of Object.entries(vars)) text = text.replaceAll('{' + name + '}', String(value));
+        }
+        return text;
+      };
+    },
+  };
+  const ctx = {
     inject(names, callback) {
       callback({
         slots: {
@@ -152,7 +177,11 @@ async function pageRenderer(values, extras = {}) {
         },
       });
     },
-  });
+    ...(locale ? { locale, effect(factory) { return factory(); } } : {}),
+    ...(extras.sessions ? { sessions: extras.sessions } : {}),
+    ...(extras.get ? { get: extras.get } : {}),
+  };
+  client.apply(ctx);
   const render = () => {
     react.reset();
     return component();
@@ -160,6 +189,8 @@ async function pageRenderer(values, extras = {}) {
   render.state = react.state;
   render.effects = react.effects;
   render.document = react.document;
+  render.setLocale = (localeId) => { activeLocale = localeId; };
+  render.dictionaries = dictionaries;
   return render;
 }
 
@@ -1511,5 +1542,659 @@ test('renders with the DSH 0.3 standard slot props: useTheme takes a selector', 
   const tree = component(props);
   assert.notEqual(tree, null, 'the page must render a tree, not null');
   assert.equal(selectors.length, 1, 'useTheme is called exactly once per render');
+  assert.equal(selectors[0]({ active: { colorScheme: 'dark' }, preference: 'system' }), 'dark', 'the selector reads active.colorScheme');
+  assert.equal(findByClass(tree, 'am-page').props['data-am-color-scheme'], 'dark', 'the selected colour scheme labels the page root');
   assert.match(textOf(tree), /会话管理|已归档|搜索|刷新/);
+});
+
+// ---------------------------------------------------------------------------
+// F3 fixes: retained worktree warnings (AC-01), host Session-list refresh
+// (AC-02), update modal/state machine (AC-03/05/06), locale/error coverage
+// (AC-07/08/09), stale/notice/disabled/refusal/batch fixes (AC-11/12/14/16/17).
+// ---------------------------------------------------------------------------
+
+test('retained worktree checkouts are surfaced in the row, details, confirmation and guide', async () => {
+  const checkout = '/tmp/retained-worktree';
+  const treeItem = { ...ITEM, worktree: { retained: true, paths: [checkout], cleanup: 'retained' } };
+  const render = await pageRenderer(pageValues({ 1: [treeItem] }));
+  const row = listRows(render())[0];
+  assert.ok(textOf(row).includes('保留 worktree'));
+  assert.ok(findAll(row, (node) => node.props && typeof node.props.title === 'string' && node.props.title.includes(checkout)).length >= 1);
+  buttonNamed(row, treeItem.title).props.onClick(event());
+  const details = findByClass(render(), 'am-info-modal');
+  assert.ok(textOf(details).includes('此会话保留了 worktree 检出，本插件不会删除它。'));
+  assert.ok(textOf(details).includes(checkout));
+
+  const confirmation = await renderPage(pageValues({ 1: [treeItem], 6: preview('purge', [treeItem]) }));
+  const confirmText = textOf(findByClass(confirmation, 'am-modal'));
+  assert.ok(confirmText.includes('此会话保留了 worktree 检出，本插件不会删除它。'));
+  assert.ok(confirmText.includes(checkout));
+
+  const blocked = { ...treeItem, capabilities: { unarchive: true, hide: { code: 'restart-required', reason: '加载中' }, purge: { code: 'restart-required', reason: '加载中' } } };
+  const guideRender = await pageRenderer(pageValues({ 1: [blocked] }), { fetch: (url) => {
+    if (url.endsWith('/diagnose')) return response({ items: [{ id: blocked.id, state: 'loaded', loaded: true, running: false, activities: [], worktree: { retained: true, paths: [checkout] } }] });
+    return Promise.reject(new Error(url));
+  } });
+  buttonNamed(listRows(guideRender())[0], '处理').props.onClick(event());
+  await tick();
+  const guideText = textOf(findByClass(guideRender(), 'am-guide-modal'));
+  assert.ok(guideText.includes('此会话保留了 worktree 检出，本插件不会删除它。'));
+  assert.ok(guideText.includes(checkout));
+
+  const english = await pageRenderer(pageValues({ 1: [treeItem] }), { locale: 'en', navigator: 'en-US' });
+  const englishRow = listRows(english())[0];
+  assert.ok(textOf(englishRow).includes('Retained worktree'));
+  buttonNamed(englishRow, treeItem.title).props.onClick(event());
+  const englishDetails = textOf(findByClass(english(), 'am-info-modal'));
+  assert.ok(englishDetails.includes('This session has a retained Git worktree checkout; this plugin never deletes it.'));
+  assert.ok(englishDetails.includes(checkout));
+});
+
+test('unarchive, restore and repair refresh the DSH Session list best-effort', async () => {
+  const baseFetch = (handlers) => (url, options) => {
+    for (const [suffix, handler] of handlers) {
+      if (url.endsWith(suffix)) return handler(url, options);
+    }
+    return Promise.reject(new Error(url));
+  };
+  const quiet = [
+    ['/list', () => response({ items: [], removed: [], removedWarnings: [] })],
+    ['/settings', () => response({ settings: { trashRetentionDays: 0 } })],
+    ['/pending', () => response({ items: [] })],
+  ];
+
+  // Unarchive (one-click path) via ctx.sessions.
+  const unarchiveRefresh = [];
+  const unarchive = await pageRenderer(pageValues({ 1: [ITEM] }), {
+    sessions: { refresh() { unarchiveRefresh.push('called'); return Promise.resolve(); } },
+    fetch: baseFetch([['/unarchive', () => response({ ok: true, results: [{ id: ITEM.id, ok: true, action: 'unarchive' }] })], ...quiet]),
+  });
+  buttonNamed(listRows(unarchive())[0], '取消归档').props.onClick(event());
+  await tick();
+  await tick();
+  assert.equal(unarchiveRefresh.length, 1, 'unarchive refreshes the DSH Session list');
+  assert.equal(unarchive.state[8].text, '已回到侧栏 1 条');
+
+  // Restore via a context that only exposes ctx.get('sessions').
+  const restoreRefresh = [];
+  const restore = await pageRenderer(pageValues({ 0: 'removed', 2: [REMOVED] }), {
+    get: (name) => name === 'sessions' ? { refresh() { restoreRefresh.push('called'); return Promise.resolve(); } } : undefined,
+    fetch: baseFetch([
+      ['/preview', () => response({ targets: [{ id: REMOVED.id, batch: REMOVED.batch, title: REMOVED.title, bytes: REMOVED.bytes }], blocked: [], previewToken: 'restore-preview' })],
+      ['/restore', () => response({ ok: true, results: [{ id: REMOVED.id, batch: REMOVED.batch, ok: true, action: 'restore', workspaceAttached: true }] })],
+      ...quiet,
+    ]),
+  });
+  buttonNamed(listRows(restore())[0], '恢复到侧栏').props.onClick(event());
+  await tick();
+  await tick();
+  assert.equal(restoreRefresh.length, 1, 'restore refreshes the DSH Session list through ctx.get');
+  assert.ok(restore.state[8].text.includes('已恢复 1 条会话日志'));
+
+  // Repair of an unfinished removed entry.
+  const repairItem = { ...REMOVED, capabilities: { restore: true, discard: true, repair: true } };
+  const repairRefresh = [];
+  const repair = await pageRenderer(pageValues({ 0: 'removed', 2: [repairItem] }), {
+    sessions: { refresh() { repairRefresh.push('called'); return Promise.resolve(); } },
+    fetch: baseFetch([
+      ['/repair', () => response({ ok: true, results: [{ id: REMOVED.id, batch: REMOVED.batch, ok: true, action: 'repair' }] })],
+      ...quiet,
+    ]),
+  });
+  buttonNamed(listRows(repair())[0], '核对并继续').props.onClick(event());
+  await tick();
+  await tick();
+  assert.equal(repairRefresh.length, 1, 'repair refreshes the DSH Session list');
+
+  // A failed refresh must never fail the already-successful file operation.
+  const failing = await pageRenderer(pageValues({ 1: [ITEM] }), {
+    sessions: { refresh() { return Promise.reject(new Error('offline')); } },
+    fetch: baseFetch([['/unarchive', () => response({ ok: true, results: [{ id: ITEM.id, ok: true, action: 'unarchive' }] })], ...quiet]),
+  });
+  buttonNamed(listRows(failing())[0], '取消归档').props.onClick(event());
+  await tick();
+  await tick();
+  assert.equal(failing.state[8].text, '已回到侧栏 1 条');
+  assert.equal(failing.state[4], null);
+
+  // hide/purge do not add a full list pull; the host removed event covers them.
+  const hideRefresh = [];
+  const hide = await pageRenderer(pageValues({ 1: [ITEM] }), {
+    sessions: { refresh() { hideRefresh.push('called'); return Promise.resolve(); } },
+    fetch: baseFetch([
+      ['/preview', () => response({ targets: [{ id: ITEM.id, bytes: ITEM.sizeBytes }], blocked: [], previewToken: 'hide-preview' })],
+      ['/hide', () => response({ ok: true, results: [{ id: ITEM.id, ok: true, action: 'hide' }] })],
+      ...quiet,
+    ]),
+  });
+  buttonNamed(listRows(hide())[0], '移到最近删除').props.onClick(event());
+  await tick();
+  await tick();
+  assert.equal(hideRefresh.length, 0);
+});
+
+const updateJob = (phase, extra = {}) => ({
+  id: 'job-1', phase, busy: false, targetVersion: '0.5.1', previousVersion: '0.5.0',
+  previousKind: 'release', targetUrl: 'https://example.test/target.tgz', recoveryUrl: 'https://example.test/prev.tgz',
+  installed: true, installedVersion: '0.5.0', installationKnown: true, canRetry: false, canRestore: false, ...extra,
+});
+const updateSnapshotFor = (job) => ({
+  runtimeVersion: '0.5.0', installedVersion: '0.5.0', sourceKind: 'release', busy: false, canUpdate: true,
+  release: { id: 17, version: '0.5.1' }, relation: 'newer', job,
+});
+const updateConfirmFor = (job, step, extra = {}) => ({
+  job, confirmation: step === 'confirm' ? { targetVersion: '0.5.1', previousVersion: '0.5.0', previousKind: 'release', warnings: [] } : null,
+  token: step === 'confirm' ? 'a'.repeat(48) : null, step, reconnect: false, error: '', ...extra,
+});
+const keyEvent = (key) => {
+  const result = { key, prevented: false, stopped: false, preventDefault() { result.prevented = true; }, stopPropagation() { result.stopped = true; } };
+  return result;
+};
+
+test('the update confirmation is a modal: focus starts on Cancel, Escape closes it before Settings and background rows are locked', async () => {
+  const job = updateJob('prepared');
+  const keydown = [];
+  const detached = [];
+  const windowMock = {
+    addEventListener(name, listener) { if (name === 'keydown') keydown.push(listener); },
+    removeEventListener(name, listener) { if (name === 'keydown') detached.push(listener); },
+  };
+  const documentMock = { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', activeElement: null };
+  const render = await pageRenderer(pageValues({
+    1: [ITEM], 19: updateSnapshotFor(job), 31: updateConfirmFor(job, 'confirm'),
+  }), {
+    window: windowMock, document: documentMock,
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+  });
+  let tree = render();
+  const dialog = findByClass(tree, 'am-update-modal');
+  assert.notEqual(dialog, undefined);
+  assert.equal(findByClass(tree, 'am-workbench').props['aria-hidden'], 'true');
+  assert.equal(findByClass(tree, 'am-head').props['aria-hidden'], 'true');
+  assert.equal(buttonNamed(dialog, '开始更新').props.disabled, false);
+  assert.equal(buttonNamed(listRows(tree)[0], '彻底删除').props.disabled, true, 'background row actions are locked');
+  assert.equal(buttonNamed(listRows(tree)[0], '取消归档').props.disabled, true);
+  const cancel = buttonNamed(dialog, '取消');
+  let focused = null;
+  cancel.props.ref.current = { isConnected: true, disabled: false, focus() { focused = 'cancel'; } };
+  const dialogEffect = render.effects.findLast((entry) => entry.deps[0] === true && entry.deps[1] === false);
+  const cleanup = dialogEffect.fn();
+  assert.equal(focused, 'cancel', 'initial focus lands on the default-safe Cancel button');
+  assert.equal(keydown.length, 1);
+  const escape = keyEvent('Escape');
+  keydown[0](escape);
+  assert.equal(escape.stopped, true, 'Escape must not reach the enclosing DSH Settings modal');
+  assert.equal(escape.prevented, true);
+  assert.equal(render.state[31], null, 'Escape cancels the prepared update confirmation');
+  cleanup();
+  assert.equal(detached.length, 1);
+
+  // While a job is actively installing, Escape must not dismiss the modal or
+  // bubble to Settings; Close remains an explicit dismiss.
+  const installing = updateJob('installing', { busy: true });
+  const activeKeydown = [];
+  const activeRender = await pageRenderer(pageValues({
+    1: [ITEM], 19: updateSnapshotFor(installing), 31: updateConfirmFor(installing, 'progress', { token: null }),
+  }), {
+    window: { addEventListener(name, listener) { if (name === 'keydown') activeKeydown.push(listener); }, removeEventListener() {} },
+    document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', activeElement: null },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+  });
+  const activeTree = activeRender();
+  const activeDialog = findByClass(activeTree, 'am-update-modal');
+  const activeEffect = activeRender.effects.findLast((entry) => entry.deps[0] === true && entry.deps[1] === false);
+  const stopActive = activeEffect.fn();
+  const activeEscape = keyEvent('Escape');
+  activeKeydown[0](activeEscape);
+  assert.equal(activeEscape.stopped, true);
+  assert.notEqual(activeRender.state[31], null, 'an active installation keeps its progress card open on Escape');
+  assert.equal(buttonNamed(activeDialog, '关闭').props.disabled, false);
+  stopActive();
+});
+
+test('a refused update start keeps its confirmation token usable for an immediate retry', async () => {
+  const prepared = updateJob('prepared');
+  const installing = updateJob('installing', { busy: true });
+  const starts = [];
+  const render = await pageRenderer(pageValues({
+    1: [ITEM], 19: updateSnapshotFor(prepared), 31: updateConfirmFor(prepared, 'confirm'),
+  }), {
+    window: { addEventListener() {}, removeEventListener() {} },
+    document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', activeElement: null },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    fetch: (url, options) => {
+      if (url.endsWith('/update/start')) {
+        starts.push(JSON.parse(options.body));
+        if (starts.length === 1) return response({ ok: false, code: 'installation-changed', error: '当前安装已变化，请重新检查更新。' }, 409);
+        return response({ ok: true, job: installing }, 202);
+      }
+      return Promise.reject(new Error(url));
+    },
+  });
+  let dialog = findByClass(render(), 'am-update-modal');
+  buttonNamed(dialog, '开始更新').props.onClick(event());
+  await tick();
+  assert.equal(starts.length, 1);
+  assert.equal(render.state[31].token, 'a'.repeat(48), 'retryable refusal keeps the confirmation token');
+  assert.equal(render.state[31].step, 'confirm');
+  assert.ok(render.state[31].error.includes('当前安装已变化'));
+  dialog = findByClass(render(), 'am-update-modal');
+  assert.ok(textOf(dialog).includes('当前安装已变化'));
+  assert.equal(buttonNamed(dialog, '开始更新').props.disabled, false);
+  buttonNamed(dialog, '开始更新').props.onClick(event());
+  await tick();
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].confirmToken, 'a'.repeat(48), 'the retry reuses the same one-time token');
+  assert.equal(render.state[31].step, 'progress');
+  assert.equal(render.state[31].token, null);
+  assert.equal(render.state[31].job.phase, 'installing');
+  assert.ok(textOf(findByClass(render(), 'am-update-modal')).includes('正在安装目标版本'));
+});
+
+test('a stale error from a lost start response clears once the status poll sees the job running', async () => {
+  const prepared = updateJob('prepared');
+  const installing = updateJob('installing', { busy: true });
+  const render = await pageRenderer(pageValues({
+    1: [ITEM], 19: updateSnapshotFor(prepared),
+    31: updateConfirmFor(prepared, 'progress', { token: null, error: 'connection lost' }),
+  }), {
+    window: { addEventListener() {}, removeEventListener() {} },
+    document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', activeElement: null },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    fetch: (url) => {
+      if (url.endsWith('/update/status')) return response({ ok: true, runtimeVersion: '0.5.0', installedVersion: '0.5.1', sourceKind: 'release', busy: true, canUpdate: true, job: installing });
+      if (url.endsWith('/list')) return response({ items: [ITEM], removed: [], removedWarnings: [] });
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  assert.ok(textOf(findByClass(render(), 'am-update-modal')).includes('connection lost'));
+  for (const effect of render.effects.filter((entry) => !entry.deps.length)) effect.fn();
+  await tick();
+  await tick();
+  assert.equal(render.state[31].job.phase, 'installing');
+  assert.equal(render.state[31].error, '', 'the stale error clears when the poll reports progress');
+  const text = textOf(findByClass(render(), 'am-update-modal'));
+  assert.ok(text.includes('正在安装目标版本'));
+  assert.equal(text.includes('connection lost'), false);
+});
+
+test('a stale prepared status response cannot regress an already accepted update job', async () => {
+  const installing = updateJob('installing', { busy: true });
+  const prepared = updateJob('prepared');
+  const render = await pageRenderer(pageValues({
+    1: [ITEM], 19: updateSnapshotFor(installing), 31: updateConfirmFor(installing, 'progress', { token: null }),
+  }), {
+    window: { addEventListener() {}, removeEventListener() {} },
+    document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', activeElement: null },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    fetch: (url) => {
+      if (url.endsWith('/update/status')) return response({ ok: true, runtimeVersion: '0.5.0', installedVersion: '0.5.1', sourceKind: 'release', busy: false, canUpdate: true, job: prepared });
+      if (url.endsWith('/list')) return response({ items: [ITEM], removed: [], removedWarnings: [] });
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  render();
+  for (const effect of render.effects.filter((entry) => !entry.deps.length)) effect.fn();
+  await tick();
+  await tick();
+  assert.equal(render.state[31].job.phase, 'installing', 'the progress card keeps the accepted job');
+  assert.equal(render.state[19].job.phase, 'installing', 'the version snapshot also keeps the accepted job');
+  assert.ok(textOf(findByClass(render(), 'am-update-modal')).includes('正在安装目标版本'));
+});
+
+test('terminal update jobs do not reopen a modal on mount, while an active job still resumes', async () => {
+  const done = updateJob('installed');
+  const terminalRender = await pageRenderer(pageValues({ 1: [ITEM], 19: updateSnapshotFor(done) }));
+  terminalRender();
+  const resumeEffect = (render) => render.effects.find((entry) => Array.isArray(entry.deps) && entry.deps.length === 2
+    && typeof entry.deps[0] === 'string' && typeof entry.deps[1] === 'string');
+  resumeEffect(terminalRender).fn();
+  assert.equal(findByClass(terminalRender(), 'am-update-modal'), undefined, 'a completed persisted job stays in the version panel');
+
+  const active = updateJob('installing', { busy: true });
+  const activeRender = await pageRenderer(pageValues({ 1: [ITEM], 19: updateSnapshotFor(active) }));
+  activeRender();
+  resumeEffect(activeRender).fn();
+  assert.notEqual(findByClass(activeRender(), 'am-update-modal'), undefined, 'an active job still resumes after reload');
+});
+
+test('the fast update poll restarts for a retry started inside an already-open settled dialog', async () => {
+  const failed = updateJob('failed', { error: 'previous failed', canRetry: true });
+  const installing = updateJob('installing', { busy: true, error: null });
+  const timers = [];
+  let statusCalls = 0;
+  const render = await pageRenderer(pageValues({
+    1: [ITEM], 19: updateSnapshotFor(failed), 31: updateConfirmFor(failed, 'progress', { token: null }),
+  }), {
+    window: { addEventListener() {}, removeEventListener() {} },
+    document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', activeElement: null },
+    setInterval: () => 1, clearInterval() {},
+    setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout() {},
+    fetch: (url) => {
+      if (url.endsWith('/update/status')) {
+        statusCalls += 1;
+        return response({ ok: true, runtimeVersion: '0.5.0', installedVersion: '0.5.0', sourceKind: 'release', busy: false, canUpdate: true, job: failed });
+      }
+      if (url.endsWith('/update/action')) return response({ ok: true, job: installing }, 202);
+      return Promise.reject(new Error(url));
+    },
+  });
+  render();
+  const pollEffect = render.effects.find((entry) => Array.isArray(entry.deps) && entry.deps[0] === true && entry.deps[1] === 'progress');
+  const stopPoll = pollEffect.fn();
+  assert.equal(timers.length, 1, 'the open progress card starts a fast poll');
+  timers[0]();
+  await tick();
+  await tick();
+  assert.equal(statusCalls, 1);
+  assert.equal(timers.length, 1, 'a terminal status retires the fast poll');
+  buttonNamed(findByClass(render(), 'am-update-modal'), '重试目标版本').props.onClick(event());
+  await tick();
+  assert.equal(render.state[31].job.phase, 'installing');
+  render();
+  const restarted = render.effects.find((entry) => Array.isArray(entry.deps) && entry.deps[0] === true && entry.deps[1] === 'progress'
+    && entry.deps[3] === 'installing');
+  assert.notEqual(restarted, undefined, 'the poll effect is re-keyed by job phase so retry resumes fast polling');
+  restarted.fn();
+  assert.equal(timers.length, 2);
+  stopPoll();
+});
+
+test('every error code declared by the host contract has zh/en copy', async () => {
+  const render = await pageRenderer(pageValues({}), { locale: 'zh' });
+  const dictionaries = render.dictionaries.archivedManager;
+  assert.ok(dictionaries.zh && dictionaries.en);
+  for (const [code, entry] of Object.entries(CODES)) {
+    assert.ok(Object.prototype.hasOwnProperty.call(dictionaries.zh, entry.i18n), `${code}: ${entry.i18n} missing in zh`);
+    assert.ok(Object.prototype.hasOwnProperty.call(dictionaries.en, entry.i18n), `${code}: ${entry.i18n} missing in en`);
+  }
+  assert.deepEqual(Object.keys(dictionaries.zh).sort(), Object.keys(dictionaries.en).sort(), 'zh/en dictionaries stay key-aligned');
+});
+
+test('English UI localizes mapped errors, filters mixed-language update warnings and hides untranslated host details', async () => {
+  // Mapped error code with a Chinese host reason: English copy wins.
+  const blocked = {
+    ...ITEM,
+    capabilities: {
+      unarchive: true,
+      hide: { code: 'protected-content', reason: '日志目录包含独立文件' },
+      purge: { code: 'protected-content', reason: '日志目录包含独立文件' },
+    },
+  };
+  const errorRender = await pageRenderer(pageValues({ 1: [blocked] }), { locale: 'en', navigator: 'en-US' });
+  buttonNamed(listRows(errorRender())[0], blocked.title).props.onClick(event());
+  const details = textOf(findByClass(errorRender(), 'am-info-modal'));
+  assert.ok(details.includes('Protected content was found and left untouched'));
+  assert.equal(/日志目录包含独立文件|已有未完成操作/.test(details), false);
+  const confirmRender = await pageRenderer(pageValues({
+    1: [ITEM],
+    6: preview('purge', [ITEM], { blocked: [{ id: ITEM.id, code: 'repair-required', reason: '已有未完成操作，请在隔离区处理' }] }),
+  }), { locale: 'en', navigator: 'en-US' });
+  const confirmText = textOf(findByClass(confirmRender(), 'am-modal'));
+  assert.ok(confirmText.includes('An unfinished operation needs review in Recently Deleted'));
+  assert.equal(confirmText.includes('已有未完成操作'), false);
+
+  // Update confirmation: known server warnings are replaced by localized copy;
+  // an unknown Chinese host warning is omitted in English rather than mixed in.
+  const prepared = updateJob('prepared');
+  const confirmation = {
+    targetVersion: '0.5.1', previousVersion: '0.5.0', previousKind: 'release',
+    warnings: [
+      '更新过程中请保持 DSH 运行。关闭页面不会取消已经开始的安装。',
+      '安装后可能需要重启 DSH。',
+      '未知的宿主中文警告',
+    ],
+  };
+  const updateRender = await pageRenderer(pageValues({
+    1: [ITEM], 19: updateSnapshotFor(prepared), 31: updateConfirmFor(prepared, 'confirm', { confirmation }),
+  }), { locale: 'en', navigator: 'en-US' });
+  const updateText = textOf(findByClass(updateRender(), 'am-update-modal'));
+  assert.ok(updateText.includes('DSH may need a restart after the installation.'));
+  assert.equal(/更新过程中请保持 DSH 运行|安装后可能需要重启 DSH|未知的宿主中文警告/.test(updateText), false);
+  assert.equal(updateText.includes('Keep DSH running during the update.'), true, 'the localized body is present once, not duplicated');
+
+  // Unknown host free-text warning: batch identity is kept and Chinese detail
+  // is replaced by the localized host-detail notice in English.
+  const warningRender = await pageRenderer(pageValues({ 0: 'removed' }), {
+    locale: 'en', navigator: 'en-US',
+    fetch: (url) => {
+      if (url.endsWith('/list')) return response({ items: [], removed: [], removedWarnings: [{ batch: 'unknown-batch', reason: '无法核对，已保留' }] });
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  findByClass(warningRender(), 'am-refresh').props.onClick(event());
+  await tick();
+  buttonNamed(warningRender(), 'View result').props.onClick(event());
+  const warningInfo = textOf(findByClass(warningRender(), 'am-info-modal'));
+  assert.ok(warningInfo.includes('unknown-batch'));
+  assert.ok(warningInfo.includes('Detailed host information is not available in this language; see the system log.'));
+  assert.equal(warningInfo.includes('无法核对，已保留'), false);
+});
+
+test('dynamic language switching updates ages, dates, sorting locale and label punctuation', async () => {
+  const recent = { ...ITEM, lastUsedAt: Date.now() - 3 * 86400000 };
+  const render = await pageRenderer(pageValues({ 1: [recent] }), { locale: 'zh', navigator: 'zh-CN' });
+  let tree = render();
+  assert.ok(textOf(tree).includes('3 天前'));
+  buttonNamed(listRows(tree)[0], recent.title).props.onClick(event());
+  let info = textOf(findByClass(render(), 'am-info-modal'));
+  assert.ok(info.includes('ID：'));
+  assert.match(info, /2026\/\d{2}\/\d{2}/);
+  render.state[22] = null; // close the details dialog through state, then switch locale
+  render.setLocale('en');
+  tree = render();
+  assert.ok(textOf(tree).includes('3 days ago'));
+  assert.equal(textOf(tree).includes('天前'), false);
+  buttonNamed(listRows(tree)[0], recent.title).props.onClick(event());
+  info = textOf(findByClass(render(), 'am-info-modal'));
+  assert.ok(info.includes('ID: '));
+  assert.equal(info.includes('ID：'), false);
+  assert.match(info, /\d{1,2}\/\d{1,2}\/2026/);
+});
+
+test('remote access shows localized loopback guidance instead of raw loopback only', async () => {
+  const render = await pageRenderer(pageValues({ 3: 'ready' }), {
+    fetch: (url) => {
+      if (url.endsWith('/list')) return response({ ok: false, code: 'origin', error: 'loopback only' }, 403);
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  findByClass(render(), 'am-refresh').props.onClick(event());
+  await tick();
+  const tree = render();
+  assert.equal(tree.props['aria-busy'], false);
+  const area = textOf(findByClass(tree, 'am-list-area'));
+  assert.ok(area.includes('刷新失败'));
+  assert.ok(area.includes('本插件只接受本机回环地址的请求'));
+  assert.equal(area.includes('loopback only'), false);
+});
+
+test('a failed silent refresh with an empty snapshot shows a retryable failure card instead of an empty state', async () => {
+  let listCalls = 0;
+  const render = await pageRenderer(pageValues({ 3: 'ready' }), {
+    fetch: (url) => {
+      if (url.endsWith('/list')) {
+        listCalls += 1;
+        if (listCalls === 1) return response({ items: [], removed: [], removedWarnings: [] });
+        if (listCalls === 2) return Promise.reject(new Error('connection lost'));
+        return response({ items: [ITEM], removed: [], removedWarnings: [] });
+      }
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  findByClass(render(), 'am-refresh').props.onClick(event());
+  await tick();
+  findByClass(render(), 'am-refresh').props.onClick(event());
+  await tick();
+  await tick();
+  let tree = render();
+  assert.equal(render.state[3], 'stale');
+  const area = textOf(findByClass(tree, 'am-list-area'));
+  assert.ok(area.includes('刷新失败'));
+  assert.ok(area.includes('connection lost'));
+  assert.equal(area.includes('暂无已归档会话'), false, 'a stale empty snapshot must not claim there are no sessions');
+  const retry = buttonNamed(findByClass(tree, 'am-list-area'), '重试');
+  assert.notEqual(retry, undefined);
+  retry.props.onClick(event());
+  await tick();
+  await tick();
+  tree = render();
+  assert.equal(render.state[3], 'ready');
+  assert.equal(listRows(tree).length, 1);
+  assert.ok(textOf(findByClass(tree, 'am-summary')).includes('显示 1 / 1'));
+});
+
+test('focus retries a stale list instead of staying permanently locked', async () => {
+  let listCalls = 0;
+  const focusHandlers = [];
+  const render = await pageRenderer(pageValues({ 3: 'ready' }), {
+    window: { addEventListener(name, listener) { if (name === 'focus') focusHandlers.push(listener); }, removeEventListener() {} },
+    document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', activeElement: null },
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {},
+    fetch: (url) => {
+      if (url.endsWith('/list')) {
+        listCalls += 1;
+        if (listCalls === 1) return response({ items: [], removed: [], removedWarnings: [] });
+        if (listCalls === 2) return Promise.reject(new Error('connection lost'));
+        return response({ items: [ITEM], removed: [], removedWarnings: [] });
+      }
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  findByClass(render(), 'am-refresh').props.onClick(event());
+  await tick();
+  findByClass(render(), 'am-refresh').props.onClick(event());
+  await tick();
+  await tick();
+  render();
+  assert.equal(render.state[3], 'stale');
+  const background = render.effects.find((entry) => Array.isArray(entry.deps) && entry.deps.length === 3 && typeof entry.deps[2] === 'string');
+  assert.notEqual(background, undefined);
+  background.fn();
+  assert.equal(focusHandlers.length, 1);
+  focusHandlers[0]();
+  await tick();
+  await tick();
+  const tree = render();
+  assert.equal(render.state[3], 'ready', 'focus re-pulls a stale list');
+  assert.equal(listRows(tree).length, 1);
+});
+
+test('a pruned-selection notice is cleared and no longer masks the next action result', async () => {
+  const other = { ...ITEM, id: 'session-cccccccc-cccc-4ccc-8ccc-cccccccccccc', title: '另一个会话' };
+  const render = await pageRenderer(pageValues({ 1: [ITEM, other], 5: [ITEM.id, other.id], 10: '测试' }), {
+    fetch: (url) => {
+      if (url.endsWith('/unarchive')) return response({ ok: true, results: [{ id: ITEM.id, ok: true, action: 'unarchive' }] });
+      if (url.endsWith('/list')) return response({ items: [other], removed: [], removedWarnings: [] });
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  render();
+  const pruneEffect = render.effects.find((entry) => Array.isArray(entry.deps) && entry.deps.length === 5 && entry.deps[0] === '测试');
+  pruneEffect.fn();
+  assert.ok(render.state[23].includes('已取消选择 1 条'));
+  render();
+  selectBatchAction(render, '取消归档 (1)');
+  buttonNamed(findByClass(render(), 'am-modal'), '取消归档').props.onClick(event());
+  await tick();
+  await tick();
+  const tree = render();
+  assert.equal(render.state[23], '', 'the stale selection notice is cleared by the action');
+  assert.ok(textOf(findByClass(tree, 'am-summary')).includes('已回到侧栏 1 条'), 'the action result is visible in the status line');
+});
+
+test('the retention dropdown is truly disabled when /settings is unavailable', async () => {
+  const render = await pageRenderer(pageValues({ 0: 'removed', 2: [REMOVED], 16: { trashRetentionDays: 0, unavailable: true } }));
+  const trigger = findAll(render(), (node) => node.type === 'button' && node.props['aria-label'] === '自动清理')[0];
+  assert.notEqual(trigger, undefined);
+  assert.equal(textOf(trigger).trim(), '自动清理 · 未提供');
+  assert.equal(trigger.props.disabled, true);
+  assert.equal(trigger.props['aria-disabled'], true);
+  trigger.props.onClick(event());
+  assert.equal(findByClass(render(), 'am-select-menu'), undefined, 'a disabled control must not open a menu');
+});
+
+test('a deterministic 4xx refusal is reported as not performed rather than unconfirmed', async () => {
+  const render = await pageRenderer(pageValues({ 1: [ITEM] }), {
+    fetch: (url) => {
+      if (url.endsWith('/unarchive')) return response({ ok: false, code: 'invalid', error: 'invalid request' }, 409);
+      if (url.endsWith('/list')) return response({ items: [ITEM], removed: [], removedWarnings: [] });
+      if (url.endsWith('/settings')) return response({ settings: { trashRetentionDays: 0 } });
+      if (url.endsWith('/pending')) return response({ items: [] });
+      return Promise.reject(new Error(url));
+    },
+  });
+  buttonNamed(listRows(render())[0], '取消归档').props.onClick(event());
+  await tick();
+  await tick();
+  assert.equal(render.state[15].title, '操作未执行');
+  assert.equal(render.state[15].failures[0].title, '操作未执行');
+  assert.equal(render.state[15].failures[0].reason, '参数无效');
+  const summary = textOf(findByClass(render(), 'am-summary'));
+  assert.ok(summary.includes('操作未执行'));
+  assert.equal(summary.includes('操作结果未确认'), false);
+});
+
+test('unreadable-batch warnings keep their batch identity in the empty-trash confirmation', async () => {
+  const render = await pageRenderer(pageValues({ 0: 'removed' }), {
+    fetch: (url) => {
+      if (url.endsWith('/preview')) return response({
+        targets: [], blocked: [{ batch: 'legacy-corrupt', code: 'protected-content', reason: '隔离清单无法读取，内容已保留' }], previewToken: 'global-preview',
+      });
+      return Promise.reject(new Error(url));
+    },
+  });
+  findByClass(render(), 'am-empty-all').props.onClick(event());
+  await tick();
+  const text = textOf(findByClass(render(), 'am-modal'));
+  assert.ok(text.includes('隔离批次 legacy-corrupt'));
+  assert.ok(text.includes('隔离清单无法读取，内容已保留'));
+  assert.equal(text.includes('操作失败 ·'), false);
+});
+
+test('the guide posts pending records in bounded chunks so long titles cannot exceed the route body limit', async () => {
+  const entries = Array.from({ length: 60 }, (_, index) => ({
+    id: 'session-' + String(index).padStart(8, '0') + '-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    title: '很长的会话标题'.repeat(20),
+  }));
+  const diagnosis = entries.map((entry) => ({ id: entry.id, state: 'loaded', loaded: true, running: false, activities: [] }));
+  const requests = [];
+  const stored = [];
+  const render = await pageRenderer(pageValues({
+    0: 'removed',
+    29: { token: 'guide-token', kind: 'purge', entries, diagnosis, loading: false, error: null },
+  }), {
+    fetch: (url, options) => {
+      if (url.endsWith('/pending/add')) {
+        const body = JSON.parse(options.body);
+        requests.push(body);
+        stored.push(...body.items.map((item) => ({ id: item.id, scope: item.scope, title: item.title, at: 1 })));
+        return response({ items: stored.slice() });
+      }
+      return Promise.reject(new Error(url));
+    },
+  });
+  const tree = render();
+  assert.ok(textOf(findByClass(tree, 'am-guide-modal')).includes('保存需要保留的内容'));
+  assert.equal(/1\. 保存需要保留/.test(textOf(findByClass(tree, 'am-guide-modal'))), false, 'guide steps are not double-numbered');
+  buttonNamed(findByClass(tree, 'am-guide-modal'), '记录并在重启后继续').props.onClick(event());
+  for (let i = 0; i < 6; i += 1) await tick();
+  assert.deepEqual(requests.map((body) => body.items.length), [50, 10]);
+  assert.equal(requests.every((body) => JSON.stringify(body).length < 64 * 1024), true);
+  assert.equal(render.state[29], null, 'the guide closes after the journal accepts the chunks');
+  assert.equal(render.state[27].length, 60, 'the returned pending view is kept');
 });

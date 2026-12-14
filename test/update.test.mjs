@@ -423,15 +423,40 @@ test('an interrupted installation with no package stays failed and is never repe
   assert.equal((await f.status()).job.phase, 'failed', 'the survivor status route still answers');
 });
 
-test('registry/git installs use the public updateBundle path and map its progress', async (t) => {
+test('registry and git installs update through the verified release tarball, never updateBundle', async (t) => {
+  for (const source of [`${PACKAGE_NAME}@0.2.6`, `github:${REPOSITORY}#v0.2.6`]) {
+    const f = await fixture(t, { updateBundle: true });
+    f.row = { ...f.row, source, update: source.startsWith('github:') ? undefined : 'registry' };
+    const prepared = await f.prepare();
+    assert.equal(prepared.confirmation.strategy, 'tarball', `strategy for ${source}`);
+    await f.start(prepared);
+    const settled = await until(() => f.status(), (view) => view.job && view.job.phase === 'installed' && !view.job.busy);
+    assert.equal(settled.job.installedVersion, '0.3.0');
+    assert.equal(settled.job.application, 'applied');
+    assert.deepEqual(f.operations, ['remove', 'install'], 'verified remove + install, no public updateBundle call');
+    assert.equal(settled.job.error, null);
+    // The installed release tarball remains a verified release source for a later update.
+    assert.equal(settled.job.targetVersion, '0.3.0');
+    assert.ok(!f.operations.includes('update-bundle'));
+  }
+});
+
+test('a registry install can restore the previous verified release after a failed install', async (t) => {
   const f = await fixture(t, { updateBundle: true });
-  f.row = { ...f.row, source: `registry:${PACKAGE_NAME}`, update: 'registry' };
+  f.row = { ...f.row, source: `${PACKAGE_NAME}@0.2.6`, update: 'registry' };
   const prepared = await f.prepare();
-  assert.equal(prepared.confirmation.strategy, 'update-bundle');
+  f.failInstall = true;
   await f.start(prepared);
-  const settled = await until(() => f.status(), (view) => view.job.phase === 'restart-required' && !view.job.busy);
-  assert.equal(settled.job.application, 'restart-required');
-  assert.deepEqual(f.operations, ['update-bundle']);
+  const failed = await until(() => f.status(), (view) => view.job && view.job.phase === 'failed' && !view.job.busy);
+  assert.equal(failed.job.canRestore, true);
+  assert.deepEqual(f.operations, ['remove', 'install']);
+  f.failInstall = false;
+  assert.equal((await f.action(prepared, 'restore')).status, 202);
+  const restored = await until(() => f.status(), (view) => view.job && view.job.phase === 'restored' && !view.job.busy);
+  assert.equal(restored.job.installedVersion, '0.2.6');
+  assert.equal(f.row.version, '0.2.6');
+  assert.deepEqual(f.operations, ['remove', 'install', 'install'], 'restore reinstalls the previous release tarball');
+  assert.ok(!f.operations.includes('update-bundle'));
 });
 
 test('survivor routes expire when idle but never in the middle of an installation', async (t) => {

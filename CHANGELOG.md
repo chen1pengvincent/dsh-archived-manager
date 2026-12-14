@@ -1,9 +1,11 @@
 # Changelog
 
-## 0.5.0 (2026-12-14)
+## 0.5.0 (2026-12-15)
 
-DSH 0.3.0-rc.1 compatibility and robustness release. Requires DSH 0.3.0+; users
-on DSH < 0.3.0 should keep 0.4.4.
+DSH 0.3.x compatibility and robustness release. Requires DSH 0.3.x
+(`engines.dsh: ^0.3.0-rc.1`, 0.3.0-rc.1 through <0.4.0) and is **not compatible
+with older kernels (DSH < 0.3.0)**; users on DSH < 0.3.0 should keep
+[v0.4.4](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.4).
 
 ### Added
 - `engines.dsh: ^0.3.0-rc.1` so future session-format changes fail closed at
@@ -32,6 +34,7 @@ on DSH < 0.3.0 should keep 0.4.4.
   durable state, symlinked-root spelling, projection-cache identity matrix,
   retained worktrees, in-page update job state machine, server/client reload
   resume, unknown-format and >256 MiB fail-closed behavior.
+- Plugin icon (`icon.svg`, `./icon` export) and localized plugin-manager metadata.
 
 ### Fixed
 - Deleting or trashing a Session now emits the Host-forwarded `api-session/removed` event so
@@ -57,6 +60,49 @@ on DSH < 0.3.0 should keep 0.4.4.
   message instead of a confusing `protected-content` error.
 - Client locale registration is effect-owned (no module-global `localeReady`);
   the plugin stylesheet is removed by its disposer.
+
+### Adversarial-review fixes (2026-12-15)
+- **Self-update** now uses the verified GitHub Release tarball strategy for
+  every install source (release / registry / git / link): cached download
+  verification → `removeBundle` → `installBundle` → read-back verification,
+  with restore-on-failure from the previous release tarball. The public
+  `updateBundle` path was removed because it cannot downgrade and rejects
+  git sources without a pinned spec.
+- **Restore after trash** now uses the host's real `sessionPersistence` root
+  (custom JSONL roots inside or outside `$DSH_HOME` are supported); a host root
+  change after archiving is rejected at preview with `migration-required` and
+  the trash entry is kept. Restore/repair/unarchive refresh the DSH Session list
+  on the client, so recovered Sessions appear in the sidebar without a manual
+  reload.
+- `api-session/removed` is also emitted when a hide/purge is only partially
+  complete and the logs are already moved/deleted, and when a repair finishes a
+  deletion; subagent-origin Sessions are excluded (the DSH client treats that
+  event for a subagent as “stopped”, not “removed”).
+- **Migration safety**: root overrides pointing at the legacy layout are treated
+  as already in place (no unlink/remove of the source); read-only migrations
+  block every write and never quarantine legacy documents; resume replans
+  changed documents/batches instead of wedging in `readonly`; EXDEV copies keep
+  empty directories; `.incoming-*` leftovers are ignored by the trash reader.
+- **Cross-process safety**: pending journal, trash manifests, archive-time ledger
+  and update state guard read-modify-write under a `<document>.lock` writer lock;
+  dead-lock takeover uses an exclusive claim + re-read + PID re-check, fresh
+  malformed/empty locks wait for a grace period, and busy warnings name the lock
+  path.
+- **UI / accessibility**: retained-worktree warnings appear in the row badge,
+  details, confirmation preview and diagnostics; the update confirmation/progress
+  dialog joins the modal/focus-trap/Escape/focus-restore system and locks
+  background actions; stale/failed empty states are retryable; selection notices
+  clear; disabled retention controls are truly disabled; deterministic 4xx
+  responses no longer read as “result unknown”; English dictionaries cover all
+  host error codes and active locale controls dates/sorting; theme tokens and
+  contrast were updated to the DSH 0.3.0-rc.2 palette.
+- **Host hardening**: loopback Host aliases (`localhost` / `127.x` / `[::1]`)
+  accepted; Origin must match the Host authority; malformed/oversized JSON
+  bodies return 400; archive-time and pending documents are size-capped and
+  corrupt copies are quarantined under `backup/archived-manager/`; archive ids
+  are validated before reading projected metadata; unknown internal errors no
+  longer echo raw messages/paths; cold-title budget is charged by actual bytes;
+  `BATCH_RE` rejects `.`/`..`/leading dots.
 
 ### Documentation
 - Install commands are written for DSH 0.3.0: Desktop uses the plugin manager, the CLI needs
