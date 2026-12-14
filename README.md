@@ -88,26 +88,44 @@
 
 ### 🚀 安装与更新
 
-#### 方式一：命令行直接安装（推荐）
+DSH 0.3.0 起，`desktop` profile 由 Electron 应用独占管理：命令行 `dsh plugin --profile desktop …`
+会被拒绝（`profile "desktop" is managed exclusively by the Electron application`）。桌面端请使用
+**插件管理界面**；命令行方式只适用于自建/非 desktop profile。
 
-```bash
-dsh plugin add github:chen1pengvincent/dsh-archived-manager
+#### 方式一：桌面端插件管理（推荐）
+
+在 DSH 的 **设置 → 插件**（Plugin Manager）中 **添加插件**，填入 GitHub Release 的 tgz 地址：
+
+```
+https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.5.0/dsh-archived-manager-0.5.0.tgz
 ```
 
-#### 方式二：安装指定 Release 版本
+宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`；安装成功后
+完全退出（`Cmd+Q`）并重开 DSH 以加载新的 Host 代码。
+
+#### 方式二：命令行安装（仅非 desktop profile）
+
+DSH 0.3.0 的 CLI 语法是 `dsh plugin --profile <profile> <pnpm 参数>`（`--profile` 必填，参数原样转交
+pnpm），旧版 `dsh plugin add …` 缺少 `--profile` 会被拒绝：
 
 ```bash
-dsh plugin add https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.5.0/dsh-archived-manager-0.5.0.tgz
+# GitHub 仓库或指定 Release（自建 profile，例如 accept）
+dsh plugin --profile accept add github:chen1pengvincent/dsh-archived-manager
+dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.5.0/dsh-archived-manager-0.5.0.tgz
 ```
 
-#### 方式三：本地开发软链安装
+#### 方式三：本地开发软链安装（仅非 desktop profile）
 
 ```bash
 git clone https://github.com/chen1pengvincent/dsh-archived-manager.git
 cd dsh-archived-manager
 node --test test/*.test.mjs
-dsh plugin add --link .
+# pnpm 11 的 add 没有 --link；用 link: 协议（路径必须是绝对路径）
+dsh plugin --profile accept add "link:$PWD"
 ```
+
+桌面端本地目录调试请用插件管理的「添加本地目录/本地 tarball」入口（`plugin_manager action=install_bundle
+target=<绝对路径.tgz>`），不要对 desktop profile 使用 CLI。
 
 > **提示**：安装、更新或卸载插件后，如果正在运行 DeepSeek Harness 桌面端，请完全退出（`Cmd+Q`）并重新打开，使宿主加载最新插件代码。插件界面顶部也内置了 **「检查更新」** 按钮：点击后在页面内确认并轮询进度即可完成更新，不再打开外部浏览器窗口；安装过程中请保持 DSH 运行。
 
