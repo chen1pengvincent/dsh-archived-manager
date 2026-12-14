@@ -11,7 +11,7 @@
 [中文说明](#中文说明) · [English](#english)
 
 > **兼容性 / Compatibility**
-> 本版本（0.5.0）面向 **DSH 0.3.0+**（`engines.dsh: ^0.3.0-rc.1`）。
+> 本版本（0.5.0）面向 **DSH 0.3.0+**（`engines.dsh: ^0.3.0-rc.1`），已在 **DSH 0.3.0-rc.1 / 0.3.0-rc.2** 实测通过。
 > 仍在使用 **DSH < 0.3.0** 的用户请继续使用 [v0.4.4](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.4)。
 > This release requires **DSH 0.3.0 or newer**. Users on **DSH < 0.3.0** should stay on **v0.4.4**.
 

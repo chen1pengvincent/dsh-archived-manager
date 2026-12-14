@@ -7,7 +7,7 @@ on DSH < 0.3.0 should keep 0.4.4.
 
 ### Added
 - `engines.dsh: ^0.3.0-rc.1` so future session-format changes fail closed at
-  activation instead of touching data.
+  activation instead of touching data; verified against DSH 0.3.0-rc.1 and 0.3.0-rc.2.
 - Self-update is now an in-page confirmation + polling flow backed by
   process-global job routes that survive the plugin unload; the external control
   page, `window.open`, `pageSeen` gate and `lib/update-view.js` are gone.
@@ -34,6 +34,11 @@ on DSH < 0.3.0 should keep 0.4.4.
   resume, unknown-format and >256 MiB fail-closed behavior.
 
 ### Fixed
+- Deleting or trashing a Session now emits the Host-forwarded `api-session/removed` event so
+  connected clients drop the row immediately; previously a deleted Session could linger under
+  “未分组” with its old title and fail to open until the next full list pull.
+- The client calls the DSH 0.3 standard `useTheme(selector)` prop; the no-argument call crashed the
+  settings section render and left Settings → 会话管理 blank.
 - Accept released `side` and `rewind` session origins.
 - Unarchive archived sessions whose log is missing (native DSH semantics);
   destructive actions stay blocked.
@@ -54,6 +59,8 @@ on DSH < 0.3.0 should keep 0.4.4.
   the plugin stylesheet is removed by its disposer.
 
 ### Documentation
+- Install commands are written for DSH 0.3.0: Desktop uses the plugin manager, the CLI needs
+  `dsh plugin --profile <name> add …`, and `add --link` is replaced by `link:$PWD`.
 - README now describes actual behavior (no `.ACP.sqlite` or attachment deletion),
   the required DSH version, downgrade consequences and residual private
   couplings.
