@@ -866,7 +866,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		// DSH passes the standard `useTheme` slot prop. The stylesheet already
 		// follows the host `--dsw-*` tokens via body[data-ds-dark-theme], so the
 		// snapshot only labels the root (keeps the current look, no extra UI).
-		var themeSnapshot = props && typeof props.useTheme === "function" ? props.useTheme() : null;
+		// DSH 0.3.x standard prop is `useTheme(selector, isEqual?)`: it requires a
+		// selector. Calling it with no argument throws inside render and leaves the
+		// settings pane blank, so pass an identity selector (the snapshot only
+		// labels the root; colours still come from the host CSS variables).
+		var themeSnapshot = props && typeof props.useTheme === "function"
+			? props.useTheme(function (snapshot) { return snapshot; })
+			: null;
 		var tabState = useState("archived");
 		var tab = tabState[0];
 		var setTab = tabState[1];

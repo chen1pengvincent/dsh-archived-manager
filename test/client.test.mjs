@@ -1479,3 +1479,37 @@ test('a warning-only pending banner clears when its snapshot becomes unavailable
     if (available) assert.ok(textOf(banner).includes('请核对待删记录'));
   }
 });
+
+test('renders with the DSH 0.3 standard slot props: useTheme takes a selector', async () => {
+  const react = makeReact(pageValues({}));
+  const client = await loadClient(react, 'zh-CN');
+  let component;
+  client.apply({
+    inject(names, callback) {
+      callback({
+        slots: {
+          inject(name, factory) { factory(); },
+          register(spec, rendered) { component = rendered; return () => {}; },
+        },
+      });
+    },
+  });
+  react.reset();
+  const selectors = [];
+  // DSH 0.3.x: every Slot component receives a required useTheme(selector, isEqual?)
+  // standard prop. A no-argument call throws inside render and leaves the settings
+  // pane blank (the regression this test guards).
+  const props = {
+    useTheme(selector, isEqual) {
+      assert.equal(typeof selector, 'function', 'useTheme must be called with a selector');
+      selectors.push(selector);
+      const snapshot = { active: { colorScheme: 'dark' }, tokens: {} };
+      assert.equal(typeof snapshot, 'object');
+      return selector(snapshot, isEqual);
+    },
+  };
+  const tree = component(props);
+  assert.notEqual(tree, null, 'the page must render a tree, not null');
+  assert.equal(selectors.length, 1, 'useTheme is called exactly once per render');
+  assert.match(textOf(tree), /会话管理|已归档|搜索|刷新/);
+});
