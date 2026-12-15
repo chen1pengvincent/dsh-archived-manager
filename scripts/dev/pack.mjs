@@ -13,7 +13,7 @@
  * Exit codes: 0 ok, 1 verification failed, 2 precondition not met.
  */
 import { createHash } from 'node:crypto';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync, existsSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
@@ -49,10 +49,13 @@ const staging = mkdtempSync(join(tmpdir(), 'dsh-am-pack-'));
 const stagingPackage = join(staging, 'package');
 try {
   // Stage exactly the shipped paths (tests, docs sources and .git never enter).
-  const include = ['package.json', 'lib', 'client', 'locale', 'docs', 'cordis.patch.yml', 'README.md', 'LICENSE'];
+  const include = [...new Set(['package.json', ...(manifest.files ?? []).map((entry) => entry.replace(/\/+$/, ''))])];
   for (const entry of include) {
     const source = join(REPO_ROOT, entry);
-    if (!existsSync(source)) continue;
+    if (!existsSync(source)) {
+      console.error(`FAIL artifact: declared package path is missing: ${entry}`);
+      process.exit(1);
+    }
     cpSync(source, join(stagingPackage, entry), { recursive: true, dereference: true });
   }
   const stagedManifest = JSON.parse(readFileSync(join(stagingPackage, 'package.json'), 'utf8'));
@@ -72,7 +75,11 @@ try {
   const bytes = readFileSync(tarball);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const files = (report.files ?? []).map((file) => file.path.replace(/^package\//, ''));
-  const REQUIRED = ['package.json', 'lib/index.js', 'lib/manager.js', 'cordis.patch.yml', 'README.md'];
+  const exported = Object.values(manifest.exports ?? {}).filter((entry) => typeof entry === 'string');
+  const declaredFiles = include.filter((entry) => statSync(join(REPO_ROOT, entry)).isFile());
+  const REQUIRED = [...new Set(['package.json', manifest.main, ...exported, ...declaredFiles]
+    .filter((entry) => typeof entry === 'string')
+    .map((entry) => entry.replace(/^\.\//, '')))];
   const missing = REQUIRED.filter((file) => !files.includes(file));
   const leaked = files.filter((file) => /^(test\/|node_modules\/|\.git\/|\.local-builds\/|docs\/.*\.(?:jpg|png)$)/.test(file) && !/^docs\//.test(file));
   if (missing.length) {

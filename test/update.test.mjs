@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { createUpdater } from '../lib/update.js';
-import { PACKAGE_NAME, REPOSITORY, compareVersions, stableAssetUrl, validateRelease, verifyPackage } from '../lib/update-release.js';
+import { PACKAGE_NAME, REPOSITORY, compareVersions, validateRelease, verifyPackage } from '../lib/update-release.js';
 
 const REGISTRY = Symbol.for('dsh-archived-manager.update-jobs.v1');
 const registry = () => globalThis[REGISTRY];
@@ -30,8 +30,9 @@ function tar(files, types = {}) {
   return gzipSync(Buffer.concat([...chunks, Buffer.alloc(1024)]));
 }
 function release(version, id, overrides = {}) {
+  const origin = 'https://github.com/chen1pengvincent/dsh-archived-manager-dsh03';
   const bytes = tar({
-    'package/package.json': { name: PACKAGE_NAME, version, main: 'lib/index.js', dsh: { bundle: { patch: './cordis.patch.yml' } }, ...overrides },
+    'package/package.json': { name: PACKAGE_NAME, version, main: 'lib/index.js', engines: { dsh: '^0.3.0-rc.1' }, dsh: { bundle: { patch: './cordis.patch.yml' } }, ...overrides },
     'package/lib/index.js': 'export const fixture = true;',
     'package/cordis.patch.yml': '- insert: []',
   });
@@ -40,8 +41,8 @@ function release(version, id, overrides = {}) {
     bytes,
     raw: {
       id, tag_name: `v${version}`, draft: false, prerelease: false, published_at: '2026-11-05T00:00:00Z',
-      html_url: `https://github.com/${REPOSITORY}/releases/tag/v${version}`,
-      assets: [{ id: id + 1000, name: `${PACKAGE_NAME}-${version}.tgz`, browser_download_url: stableAssetUrl(version), digest, size: bytes.length }],
+      html_url: `${origin}/releases/tag/v${version}`,
+      assets: [{ id: id + 1000, name: `${PACKAGE_NAME}-${version}.tgz`, browser_download_url: `${origin}/releases/download/v${version}/${PACKAGE_NAME}-${version}.tgz`, digest, size: bytes.length }],
     },
   };
 }
@@ -54,7 +55,7 @@ const until = async (read, predicate, timeout = 4000) => {
 
 async function fixture(t, config = {}) {
   const home = await fs.mkdtemp(join(tmpdir(), 'archive-update-'));
-  const old = release('0.2.6', 26), target = config.target ?? release('0.3.0', 30);
+  const old = release('0.5.0', 26), target = config.target ?? release('0.5.1', 30);
   const routes = new Map();
   const server = createServer((request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname;
@@ -72,13 +73,13 @@ async function fixture(t, config = {}) {
       return () => routes.delete(route.path);
     },
   };
-  let row = { name: PACKAGE_NAME, version: '0.2.6', source: stableAssetUrl('0.2.6'), installed: true, enabled: true, removable: true };
+  let row = { name: PACKAGE_NAME, version: '0.5.0', source: 'https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v0.5.0/dsh-archived-manager-0.5.0.tgz', installed: true, enabled: true, removable: true };
   if (config.link) {
     const dir = join(home, 'my-source');
     await fs.mkdir(dir);
-    await fs.writeFile(join(dir, 'package.json'), JSON.stringify({ name: PACKAGE_NAME, version: config.linkVersion ?? '0.2.6', dsh: { bundle: { patch: 'cordis.patch.yml' } } }));
+    await fs.writeFile(join(dir, 'package.json'), JSON.stringify({ name: PACKAGE_NAME, version: config.linkVersion ?? '0.5.0', dsh: { bundle: { patch: 'cordis.patch.yml' } } }));
     await fs.writeFile(join(dir, 'uncommitted.txt'), 'preserve me');
-    row = { ...row, version: config.linkVersion ?? '0.2.6', source: `link:${dir}` };
+    row = { ...row, version: config.linkVersion ?? '0.5.0', source: `link:${dir}` };
   }
   const operations = [];
   let failInstall = false, removalResult = null, gateCount = 0, blockInstall = null, gateBusy = false, installCalls = 0;
@@ -213,26 +214,29 @@ async function fixture(t, config = {}) {
 }
 
 test('stable release contract and semantic comparison reject prerelease/foreign assets', () => {
-  const item = release('0.3.0', 30);
-  assert.equal(validateRelease(item.raw).version, '0.3.0');
+  assert.equal(REPOSITORY, 'chen1pengvincent/dsh-archived-manager-dsh03');
+  const item = release('0.5.1', 30);
+  assert.equal(validateRelease(item.raw).version, '0.5.1');
   assert.equal(compareVersions('0.10.0', '0.9.0'), 1);
   assert.throws(() => validateRelease({ ...item.raw, prerelease: true }), /正式稳定版本/);
-  assert.throws(() => validateRelease({ ...item.raw, html_url: 'https://github.com/other/repo/releases/tag/v0.3.0' }), /其他仓库/);
-  assert.throws(() => compareVersions('0.3.0-rc.1', '0.3.0'));
+  assert.throws(() => validateRelease({ ...item.raw, html_url: 'https://github.com/other/repo/releases/tag/v0.5.1' }), /其他仓库/);
+  assert.throws(() => compareVersions('0.5.1-rc.1', '0.5.1'));
 });
 
 test('package identity and traversal are rejected before installation', () => {
-  const item = release('0.3.0', 30, { name: 'unrelated-package' });
+  const item = release('0.5.1', 30, { name: 'unrelated-package' });
   assert.throws(() => verifyPackage(item.bytes, validateRelease(item.raw)), /不匹配/);
   const bytes = tar({ 'package/../escape': 'x' });
-  const metadata = { ...validateRelease(release('0.3.0', 30).raw), size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` };
+  const metadata = { ...validateRelease(release('0.5.1', 30).raw), size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` };
   assert.throws(() => verifyPackage(bytes, metadata), /不安全/);
+  const wrongEngine = release('0.5.1', 30, { engines: { dsh: '^0.2.0' } });
+  assert.throws(() => verifyPackage(wrongEngine.bytes, validateRelease(wrongEngine.raw)), /内核兼容声明不匹配/);
 });
 
 test('tar path aliases and PAX size override cannot make unpacking differ from preflight', () => {
-  const manifest = { name: PACKAGE_NAME, version: '0.3.0', main: 'lib/index.js', dsh: { bundle: { patch: './cordis.patch.yml' } } };
+  const manifest = { name: PACKAGE_NAME, version: '0.5.1', main: 'lib/index.js', engines: { dsh: '^0.3.0-rc.1' }, dsh: { bundle: { patch: './cordis.patch.yml' } } };
   const files = { 'package/package.json': manifest, 'package/lib/index.js': 'export {};', 'package/cordis.patch.yml': '- insert: []' };
-  const checked = (bytes) => ({ ...validateRelease(release('0.3.0', 30).raw), size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` });
+  const checked = (bytes) => ({ ...validateRelease(release('0.5.1', 30).raw), size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` });
   for (const alias of ['package//package.json', 'package/PACKAGE.JSON']) {
     const bytes = tar({ ...files, [alias]: { ...manifest, name: 'another-package' } });
     assert.throws(() => verifyPackage(bytes, checked(bytes)), /不安全|重复文件/);
@@ -251,7 +255,7 @@ test('checking and preparing do not mutate the installation; start needs the one
   assert.equal(prepared.confirmToken.length, 48);
   assert.equal(prepared.job.phase, 'prepared');
   assert.deepEqual(Object.keys(prepared.confirmation).sort(), ['previousKind', 'previousVersion', 'recoveryUrl', 'strategy', 'targetUrl', 'targetVersion', 'warnings']);
-  assert.equal(prepared.confirmation.targetVersion, '0.3.0');
+  assert.equal(prepared.confirmation.targetVersion, '0.5.1');
   // No token, a wrong token and a wrong job id all fail without touching the installation.
   assert.equal((await f.start({ job: prepared.job })).status, 409);
   assert.equal((await f.start({ job: prepared.job, confirmToken: 'f'.repeat(48) })).status, 409);
@@ -280,11 +284,11 @@ test('the survivor status route answers after the plugin fiber unloads and the j
   assert.equal(during.runtimeVersion, null);
   finish();
   const settled = await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
-  assert.equal(settled.job.installedVersion, '0.3.0');
+  assert.equal(settled.job.installedVersion, '0.5.1');
   assert.deepEqual(f.operations, ['remove', 'install']);
   assert.equal(f.gateCount, 1);
   // A reloaded fiber reattaches to the same settled job without duplicate routes.
-  const reloaded = await f.restart('0.3.0');
+  const reloaded = await f.restart('0.5.1');
   assert.equal((await reloaded.status()).job.phase, 'installed');
   await f.status();
 });
@@ -311,12 +315,12 @@ test('a failed install offers retry/restore; retry does not repeat removal and r
   g.failInstall = false;
   assert.equal((await g.action(preparedG, 'restore')).status, 202);
   const restored = await until(() => g.status(), (view) => view.job.phase === 'restored' && !view.job.busy);
-  assert.equal(restored.job.installedVersion, '0.2.6');
+  assert.equal(restored.job.installedVersion, '0.5.0');
   assert.deepEqual(g.operations, ['remove', 'install', 'install']);
 });
 
 test('same-version link switch is explicit and preserves the source directory', async (t) => {
-  const f = await fixture(t, { link: true, linkVersion: '0.3.0' });
+  const f = await fixture(t, { link: true, linkVersion: '0.5.1' });
   const checked = await f.updater.check();
   await assert.rejects(f.updater.prepare({ releaseId: checked.release.id, version: checked.release.version }), /明确确认/);
   const originalDirectory = f.row.source.slice(5);
@@ -329,11 +333,11 @@ test('same-version link switch is explicit and preserves the source directory', 
 });
 
 test('download corruption or wrong package identity leaves the original installed', async (t) => {
-  for (const config of [{ corrupt: true }, { target: release('0.3.0', 30, { name: 'another-package' }) }]) {
+  for (const config of [{ corrupt: true }, { target: release('0.5.1', 30, { name: 'another-package' }) }]) {
     const f = await fixture(t, config);
     await assert.rejects(f.prepare(), /校验失败|不匹配/);
     assert.deepEqual(f.operations, []);
-    assert.equal(f.row.version, '0.2.6');
+    assert.equal(f.row.version, '0.5.0');
   }
 });
 
@@ -373,7 +377,7 @@ test('cache tampering after preparation is caught before uninstall', async (t) =
   const failed = await until(() => f.status(), (view) => view.job.phase === 'failed' && !view.job.busy);
   assert.match(failed.job.error, /更新记录无法核验|安装包校验失败|保存的更新记录无效/);
   assert.deepEqual(f.operations, []);
-  assert.equal(f.row.version, '0.2.6');
+  assert.equal(f.row.version, '0.5.0');
 });
 
 test('the mutation gate refuses the update before removal and duplicate starts stay single', async (t) => {
@@ -400,10 +404,10 @@ test('restart-required is preserved and a reload reconciles the interrupted resu
   saved.job.phase = 'installing';
   await fs.writeFile(join(f.home, 'archived-manager', 'update-state.json'), JSON.stringify(saved));
   const count = f.operations.length;
-  const reloaded = await f.restart('0.3.0');
+  const reloaded = await f.restart('0.5.1');
   const state = await reloaded.status();
   assert.equal(state.job.phase, 'installed');
-  assert.equal(state.runtimeVersion, '0.3.0');
+  assert.equal(state.runtimeVersion, '0.5.1');
   assert.equal(f.operations.length, count);
 });
 
@@ -424,26 +428,26 @@ test('an interrupted installation with no package stays failed and is never repe
 });
 
 test('registry and git installs update through the verified release tarball, never updateBundle', async (t) => {
-  for (const source of [`${PACKAGE_NAME}@0.2.6`, `github:${REPOSITORY}#v0.2.6`]) {
+  for (const source of [`${PACKAGE_NAME}@0.5.0`, `github:${REPOSITORY}#v0.5.0`]) {
     const f = await fixture(t, { updateBundle: true });
     f.row = { ...f.row, source, update: source.startsWith('github:') ? undefined : 'registry' };
     const prepared = await f.prepare();
     assert.equal(prepared.confirmation.strategy, 'tarball', `strategy for ${source}`);
     await f.start(prepared);
     const settled = await until(() => f.status(), (view) => view.job && view.job.phase === 'installed' && !view.job.busy);
-    assert.equal(settled.job.installedVersion, '0.3.0');
+    assert.equal(settled.job.installedVersion, '0.5.1');
     assert.equal(settled.job.application, 'applied');
     assert.deepEqual(f.operations, ['remove', 'install'], 'verified remove + install, no public updateBundle call');
     assert.equal(settled.job.error, null);
     // The installed release tarball remains a verified release source for a later update.
-    assert.equal(settled.job.targetVersion, '0.3.0');
+    assert.equal(settled.job.targetVersion, '0.5.1');
     assert.ok(!f.operations.includes('update-bundle'));
   }
 });
 
 test('a registry install can restore the previous verified release after a failed install', async (t) => {
   const f = await fixture(t, { updateBundle: true });
-  f.row = { ...f.row, source: `${PACKAGE_NAME}@0.2.6`, update: 'registry' };
+  f.row = { ...f.row, source: `${PACKAGE_NAME}@0.5.0`, update: 'registry' };
   const prepared = await f.prepare();
   f.failInstall = true;
   await f.start(prepared);
@@ -453,8 +457,8 @@ test('a registry install can restore the previous verified release after a faile
   f.failInstall = false;
   assert.equal((await f.action(prepared, 'restore')).status, 202);
   const restored = await until(() => f.status(), (view) => view.job && view.job.phase === 'restored' && !view.job.busy);
-  assert.equal(restored.job.installedVersion, '0.2.6');
-  assert.equal(f.row.version, '0.2.6');
+  assert.equal(restored.job.installedVersion, '0.5.0');
+  assert.equal(f.row.version, '0.5.0');
   assert.deepEqual(f.operations, ['remove', 'install', 'install'], 'restore reinstalls the previous release tarball');
   assert.ok(!f.operations.includes('update-bundle'));
 });
@@ -529,7 +533,7 @@ test('the updater follows the effective layout after a failed migration falls ba
   const view = await reloaded.status();
   assert.equal(view.job, null, 'the legacy location has no job yet');
   await reloaded.check();
-  const second = await reloaded.prepare({ releaseId: 30, version: '0.3.0', switchFromLink: false });
+  const second = await reloaded.prepare({ releaseId: 30, version: '0.5.1', switchFromLink: false });
   assert.equal(await fs.lstat(legacyState).then(() => true, () => false), true);
   assert.equal(typeof second.confirmToken, 'string');
 });

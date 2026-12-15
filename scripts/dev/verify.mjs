@@ -1,33 +1,50 @@
 #!/usr/bin/env node
-/**
- * Read-only verification of a local packaged artifact and (optionally) the
- * running host's route presence.
- *
- *   node scripts/dev/verify.mjs [--tarball <abs.tgz>] [--live] [--base <url>] [--json]
- *
- * Checks: artifact exists, its sha256 matches the recorded record (when known),
- * the tar layout uses the npm `package/` prefix with the expected entry files
- * and no tests, and package.json carries version/engines. `--live` additionally
- * probes the unauthenticated routes that prove the plugin is mounted (401) vs
- * absent (404) and the remote-access guard. Exit: 0 ok, 1 mismatch.
- */
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+/** Read-only verification that a local tarball matches this exact source tree. */
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
-import { LOCAL_BUILDS, REPO_ROOT, parseArgs } from './lib/runtime.mjs';
+import { join, relative } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { LOCAL_BUILDS, REPO_ROOT, packageManifest, parseArgs } from './lib/runtime.mjs';
 
 const options = parseArgs(process.argv.slice(2));
 const failures = [];
 const rows = [];
 const record = (name, ok, detail) => { rows.push({ name, ok, detail }); if (!ok) failures.push(name); };
+const EXPECTED_REPOSITORY = 'chen1pengvincent/dsh-archived-manager-dsh03';
+const EXPECTED_DSH = '^0.3.0-rc.1';
 
 function latestArtifact() {
   const path = join(LOCAL_BUILDS, 'artifacts.jsonl');
   if (!existsSync(path)) return undefined;
-  const records = readFileSync(path, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  return records.at(-1);
+  return readFileSync(path, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).at(-1);
 }
+function sourceFiles(path) {
+  const absolute = join(REPO_ROOT, path);
+  if (statSync(absolute).isFile()) return [path];
+  return readdirSync(absolute, { withFileTypes: true }).flatMap((entry) => {
+    const child = join(path, entry.name);
+    return entry.isDirectory() ? sourceFiles(child) : entry.isFile() ? [child] : [];
+  });
+}
+function readTar(bytes) {
+  const tar = gunzipSync(bytes);
+  const files = new Map();
+  const entries = [];
+  for (let at = 0; at + 512 <= tar.length;) {
+    const header = tar.subarray(at, at + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const name = header.subarray(0, 100).toString('utf8').split('\0')[0];
+    const size = parseInt(header.subarray(124, 136).toString('utf8').trim() || '0', 8);
+    if (!Number.isSafeInteger(size) || size < 0 || at + 512 + size > tar.length) throw new Error('invalid tar entry size');
+    const type = String.fromCharCode(header[156]);
+    entries.push(name);
+    if (type === '0' || type === '\0') files.set(name, tar.subarray(at + 512, at + 512 + size));
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return { entries, files };
+}
+
 const artifact = options.tarball ? { tarball: options.tarball } : latestArtifact();
 if (!artifact) {
   console.error('FAIL precondition: no .local-builds artifact and no --tarball given');
@@ -39,48 +56,33 @@ if (existsSync(tarball)) {
   const bytes = readFileSync(tarball);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   if (artifact.sha256) record('sha256 matches record', sha256 === artifact.sha256, sha256);
-  let entries = [];
   try {
-    const tar = gunzipSync(bytes);
-    for (let at = 0; at + 512 <= tar.length;) {
-      const header = tar.subarray(at, at + 512);
-      if (header.every((byte) => byte === 0)) break;
-      const name = header.subarray(0, 100).toString('utf8').split('\0')[0];
-      const sizeText = header.subarray(124, 136).toString('utf8').trim();
-      const size = parseInt(sizeText || '0', 8);
-      entries.push(name);
-      at += 512 + Math.ceil(size / 512) * 512;
-    }
-  } catch (error) {
-    record('tarball is gzip+tar', false, error.message);
-  }
-  if (entries.length) {
-    const packagePrefix = entries.every((name) => name === 'package' || name.startsWith('package/'));
-    record('npm package/ prefix', packagePrefix, `${entries.length} entries`);
-    record('manifest present', entries.includes('package/package.json'));
+    const { entries, files } = readTar(bytes);
+    record('npm package/ prefix', entries.every((name) => name === 'package' || name.startsWith('package/')), `${entries.length} entries`);
     record('has no tests', !entries.some((name) => name.includes('/test/') || name.endsWith('.test.mjs')));
     record('has no node_modules', !entries.some((name) => name.includes('node_modules/')));
-    if (entries.includes('package/package.json')) {
-      try {
-        // Re-read the packed manifest from the tar payload.
-        const tar = gunzipSync(bytes);
-        let offset = 0, manifest;
-        for (let at = 0; at + 512 <= tar.length;) {
-          const header = tar.subarray(at, at + 512);
-          if (header.every((byte) => byte === 0)) break;
-          const name = header.subarray(0, 100).toString('utf8').split('\0')[0];
-          const size = parseInt(header.subarray(124, 136).toString('utf8').trim() || '0', 8);
-          if (name === 'package/package.json') { manifest = JSON.parse(tar.subarray(at + 512, at + 512 + size).toString('utf8')); break; }
-          at += 512 + Math.ceil(size / 512) * 512; offset = at;
-        }
-        record('packed version is local', /^0\.5\.0-local\.|^0\.5\.0$/.test(manifest?.version ?? ''), manifest?.version);
-        record('engines.dsh declared', typeof manifest?.engines?.dsh === 'string', manifest?.engines?.dsh);
-        record('dsh bundle patch declared', typeof manifest?.dsh?.bundle?.patch === 'string');
-        record('client platform declared', manifest?.dsh?.client?.platform === 'web');
-      } catch (error) {
-        record('packed manifest readable', false, error.message);
-      }
-    }
+    const sourceManifest = packageManifest();
+    const declared = [...new Set(['package.json', ...(sourceManifest.files ?? []).map((entry) => entry.replace(/\/+$/, ''))])];
+    const missingSource = declared.filter((entry) => !existsSync(join(REPO_ROOT, entry)));
+    record('declared source paths exist', missingSource.length === 0, missingSource.join(', ') || 'all present');
+    const expectedFiles = declared.filter((entry) => existsSync(join(REPO_ROOT, entry))).flatMap(sourceFiles);
+    const missingPacked = expectedFiles.filter((entry) => !files.has(`package/${entry}`));
+    record('all declared source files packed', missingPacked.length === 0, missingPacked.join(', ') || `${expectedFiles.length} files`);
+    const stale = expectedFiles.filter((entry) => entry !== 'package.json' && files.has(`package/${entry}`) && !files.get(`package/${entry}`).equals(readFileSync(join(REPO_ROOT, entry))));
+    record('packed bytes match current source', stale.length === 0, stale.join(', ') || 'all compared files identical');
+    const manifest = JSON.parse(files.get('package/package.json')?.toString('utf8') ?? 'null');
+    const version = manifest?.version;
+    const versionOk = version === sourceManifest.version || version?.startsWith(`${sourceManifest.version}-local.`);
+    record('packed version matches manifest or local build', versionOk, version);
+    record('packed manifest matches current metadata', isDeepStrictEqual(manifest, { ...sourceManifest, version }), 'only local version may differ');
+    record('exact engines.dsh', manifest?.engines?.dsh === EXPECTED_DSH, manifest?.engines?.dsh);
+    record('dsh bundle patch declared', typeof manifest?.dsh?.bundle?.patch === 'string');
+    record('client platform declared', manifest?.dsh?.client?.platform === 'web');
+    const releases = files.get('package/lib/updater/releases.js')?.toString('utf8') ?? '';
+    record('dedicated new-kernel repository', releases.includes(`export const REPOSITORY = '${EXPECTED_REPOSITORY}';`), EXPECTED_REPOSITORY);
+    record('packed client version matches', files.get('package/client/index.js')?.toString('utf8').includes(`var CLIENT_VERSION = "${sourceManifest.version}";`) === true);
+  } catch (error) {
+    record('tarball and metadata readable', false, error.message);
   }
 }
 if (options.live) {

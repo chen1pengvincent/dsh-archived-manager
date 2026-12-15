@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	var useEffect = React.useEffect;
 
 	var API = "/archived-manager";
-	var CLIENT_VERSION = "0.5.0";
+	var CLIENT_VERSION = "0.5.1";
 	var MAX_BATCH = 200;
 	var GUIDE_CODES = ["restart-required", "running", "occupied", "occupancy-unavailable"];
 	var LANG = typeof navigator !== "undefined" && navigator.language ? String(navigator.language).toLowerCase() : "";
@@ -243,21 +243,27 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		restartBadge: "需重启 DSH",
 		restartAction: "处理",
 		guideOpen: "查看解决步骤",
-		guideTitle: "会话仍被 DSH 占用",
-		guideIntro: "DSH 会在会话被加载后一直持有写入锁，即使当前没有运行回合。停止回合或任务不会释放它，只有完全退出 DSH 进程才会释放。",
+		guideTitle: "删除前检查与继续",
+		guideIntro: "插件会根据当前状态给出下一步：先停止活动，再解除加载或写入锁。全部检测通过后，仍需核对预览并二次确认；这里不会自动删除会话。",
 		guideChecking: "正在检测占用…",
+		guideIdentityMismatch: "诊断结果与所选会话的身份或顺序不一致。文件保持不动，请重新检测。",
 		guideStepTitle: "请按顺序操作",
 		guideStep1: "保存需要保留的内容。彻底删除后，会话日志无法恢复。",
 		guideStep2: "完全退出 DSH：macOS 按 Cmd+Q（或菜单栏、程序坞退出）；Windows 从托盘或任务管理器退出。确认没有 DSH 窗口或后台进程。",
 		guideStep3: "重新打开 DSH，回到「会话管理」。不要先打开要删除的会话。",
-		guideStep4: "点击「重新检测」。若仍显示已加载，先打开另一个会话，再完全退出并重开，避免 DSH 启动时又加载它；锁释放后点「继续删除」，仍会先预览并二次确认。",
+		guideStep4: "处理上述占用后点击「重新检测」。只有全部会话都显示写入锁已释放，才会出现「继续删除」。",
 		guideStep5: "若仍提示被其他进程占用，按上方进程名和 PID 退出对应进程；不要手动删除 session.lock，锁由系统释放。",
+		guideStepRunning: "先在对应会话停止正在运行的回合；停止回合不等于解除加载，若仍显示已加载，再按下面的步骤重启。",
+		guideStepActivity: "等待或结束上方列出的活动任务、定时任务或资源同步，然后重新检测。",
+		guideStepUnknownAction: "当前状态无法完整确认，文件会保持不动。请完全退出并重开 DSH，再重新检测。",
+		guideStepMissingAction: "日志缺失或无法核对的记录不会被强制删除。从待删提醒进入时，可只清除失效提醒；其他提醒与文件不受影响。",
+		guideStepContinue: "点击「继续删除」，核对系统生成的操作范围，再完成二次确认。",
 		guideLoopback: "说明：本插件只接受本机回环地址的请求。通过远程访问打开 DSH 时，会话管理操作会被拒绝；请在运行 DSH 的本机上操作。",
 		guideClose: "关闭",
 		guideRecheck: "重新检测",
 		guideContinue: "继续删除",
-		guideRecord: "记录并在重启后继续",
-		guideRecorded: "已记录。请完全退出 DSH 后重新打开，列表顶部会出现继续入口。",
+		guideRecord: "记录，稍后继续",
+		guideRecorded: "已记录。处理占用后回到会话管理，在列表顶部重新检测并继续。",
 		guideFree: "写入锁已释放，可以继续删除。",
 		guideLoaded: "当前 DSH 已加载该会话；空闲状态也会持有写入锁。",
 		guideRunning: "会话正在运行。请先在会话中停止当前回合；若仍被占用，完全退出 DSH 后重开。",
@@ -265,18 +271,24 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		guideExternal: "另一个进程持有写入锁：{holder}。请退出该 DSH 进程后重试。",
 		guideSelf: "当前 DSH 进程（PID {pid}）持有写入锁；请完全退出 DSH。",
 		guideUnknown: "无法确认写入锁状态。请完全退出 DSH 后重开。",
-		guideMissing: "会话日志已缺失，无法删除；请使用「清理失效记录」。",
+		guideMissing: "会话日志已缺失，无法删除；从待删提醒进入时，可清除这条失效提醒。",
 		guideUnavailable: "无法核对该会话：{reason}",
 		guideNoHolder: "未能识别占用进程",
 		guideMixed: "同时包含已归档和最近删除会话，请在顶部待删提示中分别继续删除。",
 		pendingTitle: "有 {n} 个会话待彻底删除",
-		pendingBody: "上次操作因 DSH 占用未完成。记录会保留，不会自动删除；完全退出并重开 DSH 后可从这里继续。",
-		pendingArchived: "继续删除 {n} 个已归档会话",
-		pendingRemoved: "继续删除 {n} 个最近删除会话",
+		pendingBody: "这些会话尚未确认彻底删除。重启不会自动执行提醒；继续时会先重新检测，全部通过后再预览并二次确认。“最近删除”中的会话仍可能按保留期限清理。",
+		pendingArchived: "重新检测 {n} 个已归档会话",
+		pendingRemoved: "重新检测 {n} 个最近删除会话",
+		pendingArchivedBatch: "重新检测本批 {n} 个已归档会话（剩余 {remaining}）",
+		pendingRemovedBatch: "重新检测本批 {n} 个最近删除会话（剩余 {remaining}）",
+		pendingBatchHint: "每批最多 {n} 条；完成一批后可继续下一批。",
 		pendingClear: "清除待删记录",
 		pendingClearConfirm: "清除 {n} 条待删记录？只移除记录，不会删除任何文件。",
 		pendingCleared: "已清除待删记录",
 		pendingFailed: "无法清除待删记录：{message}",
+		guideForgetInvalid: "清除 {n} 条失效提醒",
+		pendingForgetConfirm: "清除 {n} 条日志缺失或无法核对的待删提醒？只移除提醒，不会删除文件；其他待删记录会保留。",
+		pendingForgot: "已清除 {n} 条失效提醒，可继续处理下一批。",
 		viewRemoved: "查看最近删除",
 		partialReason: "部分完成：{reason}",
 		partialMoved: "日志已移到最近删除，请在该列表核对剩余步骤。{reason}",
@@ -542,21 +554,27 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		restartBadge: "Restart DSH",
 		restartAction: "Resolve",
 		guideOpen: "View steps",
-		guideTitle: "This session is still in use by DSH",
-		guideIntro: "DSH keeps a write lock for as long as it has the session loaded, even when no turn is running. Stopping a turn or task does not release it; only fully quitting the DSH process does.",
+		guideTitle: "Review session state before deletion",
+		guideIntro: "The next step follows the current state: stop activity, then release the loaded session or write lock. Even after every check passes, you still review a preview and confirm explicitly. Nothing is deleted automatically here.",
 		guideChecking: "Checking the lock…",
+		guideIdentityMismatch: "The diagnosis does not match the selected session identities or order. Files stay untouched; recheck before continuing.",
 		guideStepTitle: "Do these in order",
 		guideStep1: "Save anything you need. Permanently deleting a session log cannot be undone.",
 		guideStep2: "Fully quit DSH: on macOS press Cmd+Q (or quit from the menu bar or Dock); on Windows quit from the tray or Task Manager. Make sure no DSH window or background process remains.",
 		guideStep3: "Reopen DSH and return to Session Manager. Do not open the session you want to delete.",
-		guideStep4: "Click Recheck. If it still says loaded, open a different session, then fully quit and reopen so DSH does not load it at startup. Once the lock is released, click Continue deletion; you will still see a preview and a second confirmation.",
+		guideStep4: "After addressing the activity or lock above, click Recheck. Continue deletion appears only when every session reports a released write lock.",
 		guideStep5: "If another process still holds the lock, quit the process named above by PID. Do not delete session.lock manually; the OS releases the lock.",
+		guideStepRunning: "Stop the running turn in its session first. Stopping a turn does not unload it; if it still reports loaded, follow the restart steps below.",
+		guideStepActivity: "Wait for or finish the activities, scheduled tasks or resource synchronization listed above, then recheck.",
+		guideStepUnknownAction: "The current state is incomplete, so files stay untouched. Fully quit and reopen DSH, then recheck.",
+		guideStepMissingAction: "Missing or unverifiable logs are never forcibly deleted. When continuing from pending records, you can clear only the stale reminders; other reminders and all files stay untouched.",
+		guideStepContinue: "Click Continue deletion, review the host-generated operation scope, then complete the explicit confirmation.",
 		guideLoopback: "Note: this plugin only accepts loopback requests. Session-management actions are refused when DSH is opened through remote access; use the machine that runs DSH.",
 		guideClose: "Close",
 		guideRecheck: "Recheck",
 		guideContinue: "Continue deletion",
-		guideRecord: "Remember and continue after restart",
-		guideRecorded: "Saved. Fully quit DSH and reopen it; a continue entry will appear at the top of the list.",
+		guideRecord: "Remember for later",
+		guideRecorded: "Saved. After resolving the activity or lock, return to Session Management and recheck from the top of the list.",
 		guideFree: "The write lock is released. You can continue.",
 		guideLoaded: "DSH currently has this session loaded; an idle session still holds the write lock.",
 		guideRunning: "A turn is running. Stop it in the session first; if the session is still locked, fully quit and reopen DSH.",
@@ -564,18 +582,24 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		guideExternal: "Another process holds the write lock: {holder}. Quit that DSH process and retry.",
 		guideSelf: "The current DSH process (PID {pid}) holds the write lock. Fully quit DSH.",
 		guideUnknown: "The write lock state could not be confirmed. Fully quit and reopen DSH.",
-		guideMissing: "The session log is already missing; there is nothing to delete. Use Clear stale record.",
+		guideMissing: "The session log is already missing; there is nothing to delete. When continuing from pending records, you can clear this stale reminder.",
 		guideUnavailable: "Could not check this session: {reason}",
 		guideNoHolder: "could not identify the holder",
 		guideMixed: "The selection mixes archived and recently deleted sessions. Continue them separately from the pending banner at the top.",
 		pendingTitle: "{n} session(s) awaiting permanent deletion",
-		pendingBody: "The last attempt was blocked by DSH. The record is kept and nothing is deleted automatically. Fully quit and reopen DSH, then continue here.",
-		pendingArchived: "Continue deleting {n} archived session(s)",
-		pendingRemoved: "Continue deleting {n} recently deleted session(s)",
+		pendingBody: "These sessions are not confirmed permanently deleted. Restarting never runs a reminder automatically. Continuing rechecks current state, then requires a preview and explicit confirmation. Recently Deleted sessions may still be removed by the retention policy.",
+		pendingArchived: "Recheck {n} archived session(s)",
+		pendingRemoved: "Recheck {n} recently deleted session(s)",
+		pendingArchivedBatch: "Recheck this batch of {n} archived session(s) ({remaining} remaining)",
+		pendingRemovedBatch: "Recheck this batch of {n} recently deleted session(s) ({remaining} remaining)",
+		pendingBatchHint: "Each batch contains at most {n} entries. Continue with the next batch after this one finishes.",
 		pendingClear: "Clear pending records",
 		pendingClearConfirm: "Clear {n} pending record(s)? This removes only the records; no files are deleted.",
 		pendingCleared: "Pending records cleared",
 		pendingFailed: "Could not clear pending records: {message}",
+		guideForgetInvalid: "Clear {n} stale reminder(s)",
+		pendingForgetConfirm: "Clear {n} pending reminder(s) whose logs are missing or cannot be verified? Only those reminders are removed; no files are deleted and every other pending record is kept.",
+		pendingForgot: "Cleared {n} stale reminder(s). You can continue with the next batch.",
 		viewRemoved: "View Recently Deleted",
 		partialReason: "Partially complete: {reason}",
 		partialMoved: "Logs moved to Recently Deleted. Check the remaining steps there. {reason}",
@@ -1334,6 +1358,21 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			return { id: item.id, batch: item.batch, title: item.title, missing: item.missing === true };
 		}
 
+		function utf8Bytes(text) {
+			var bytes = 0;
+			for (var index = 0; index < text.length; index += 1) {
+				var code = text.charCodeAt(index);
+				if (code < 0x80) bytes += 1;
+				else if (code < 0x800) bytes += 2;
+				else if (code >= 0xD800 && code <= 0xDBFF && index + 1 < text.length
+					&& text.charCodeAt(index + 1) >= 0xDC00 && text.charCodeAt(index + 1) <= 0xDFFF) {
+					bytes += 4;
+					index += 1;
+				} else bytes += 3;
+			}
+			return bytes;
+		}
+
 		function diagnoseInto(entries, token) {
 			return request("/diagnose", { items: entries.map(targetOf) }).then(function (data) {
 				if (!Array.isArray(data.items)) throw new Error("Incomplete diagnosis response");
@@ -1368,6 +1407,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			setGuide({
 				token: token,
 				kind: kinds.size === 1 ? list[0].batch ? "discard" : "purge" : null,
+				fromPending: options && options.pending === true,
 				entries: list.map(guideEntry),
 				diagnosis: null,
 				loading: true,
@@ -1398,24 +1438,76 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 
 		function diagnosisText(entry) {
 			if (!entry) return tr("guideUnknown");
+			var parts = [];
 			switch (entry.state) {
-				case "free": return tr("guideFree");
-				case "missing": return tr("guideMissing");
-				case "unavailable": return tr("guideUnavailable", { reason: hostDetail(entry.reason) || "—" });
-				case "running": return tr("guideRunning");
-				case "activity": return tr("guideActivity", { items: activityText(entry.activities) });
-				case "loaded": return tr("guideLoaded");
+				case "free": parts.push(tr("guideFree")); break;
+				case "missing": parts.push(tr("guideMissing")); break;
+				case "unavailable": parts.push(tr("guideUnavailable", { reason: hostDetail(entry.reason) || "—" })); break;
+				case "running": parts.push(tr("guideRunning")); break;
+				case "activity": parts.push(tr("guideActivity", { items: activityText(entry.activities) })); break;
+				case "loaded": parts.push(tr("guideLoaded")); break;
 				case "external":
-					if (entry.holder && entry.holder.self) return tr("guideSelf", { pid: entry.holder.pid });
-					return tr("guideExternal", { holder: holderText(entry.holder) });
+					parts.push(entry.holder && entry.holder.self ? tr("guideSelf", { pid: entry.holder.pid }) : tr("guideExternal", { holder: holderText(entry.holder) }));
+					break;
 				default:
-					return tr("guideUnknown") + (entry.lock && entry.lock.reason ? " " + hostDetail(entry.lock.reason) : "");
+					parts.push(tr("guideUnknown") + (entry.lock && entry.lock.reason ? " " + hostDetail(entry.lock.reason) : ""));
 			}
+			if (entry.state !== "activity" && Array.isArray(entry.activities) && entry.activities.length) {
+				parts.push(tr("guideActivity", { items: activityText(entry.activities) }));
+			}
+			if (entry.state !== "loaded" && entry.loaded) parts.push(tr("guideLoaded"));
+			if (entry.state !== "external" && entry.lock && entry.lock.state === "busy") {
+				parts.push(entry.holder && entry.holder.self ? tr("guideSelf", { pid: entry.holder.pid }) : tr("guideExternal", { holder: holderText(entry.holder) }));
+			}
+			if (entry.state !== "unknown" && entry.lock && entry.lock.state === "unknown") {
+				parts.push(tr("guideUnknown") + (entry.lock.reason ? " " + hostDetail(entry.lock.reason) : ""));
+			}
+			return parts.join(" ");
+		}
+
+		function guideDiagnosisComplete() {
+			return Boolean(guide && Array.isArray(guide.diagnosis) && guide.entries.length > 0
+				&& guide.diagnosis.length === guide.entries.length && guide.diagnosis.every(function (entry, index) {
+					var target = guide.entries[index];
+					// /diagnose echoes ids in request order but intentionally omits batch.
+					// The original batch stays in guide.entries and is checked again by
+					// the host when continueGuide creates a fresh preview.
+					return entry && target && entry.id === target.id;
+				}));
 		}
 
 		function guideAllFree() {
-			return Boolean(guide && !guide.loading && !guide.error && Array.isArray(guide.diagnosis) && guide.diagnosis.length > 0
+			return Boolean(guide && !guide.loading && !guide.error && guideDiagnosisComplete()
 				&& guide.diagnosis.every(function (entry) { return entry.state === "free"; }));
+		}
+
+		function guideStepKeys(allFree) {
+			if (!guide) return [];
+			if (allFree) return ["guideStep1", "guideStepContinue"];
+			if (guide.loading || guide.error || !Array.isArray(guide.diagnosis) || guide.diagnosis.length === 0) {
+				return ["guideStep1", "guideStep4"];
+			}
+			if (!guideDiagnosisComplete()) return ["guideStep1", "guideStepUnknownAction", "guideStep4"];
+			var states = new Set();
+			guide.diagnosis.forEach(function (entry) {
+				states.add(entry.state);
+				if (entry.running) states.add("running");
+				if (Array.isArray(entry.activities) && entry.activities.length) states.add("activity");
+				if (entry.loaded) states.add("loaded");
+				if (entry.lock && entry.lock.state === "busy") states.add("external");
+				if (entry.lock && entry.lock.state === "unknown") states.add("unknown");
+			});
+			var keys = ["guideStep1"];
+			if (states.has("running")) keys.push("guideStepRunning");
+			if (states.has("activity")) keys.push("guideStepActivity");
+			if (states.has("loaded")) keys.push("guideStep2", "guideStep3");
+			if (states.has("external")) keys.push("guideStep5");
+			if (states.has("unknown")) keys.push("guideStepUnknownAction");
+			if (states.has("missing") || states.has("unavailable")) keys.push("guideStepMissingAction");
+			if (["running", "activity", "loaded", "external", "unknown"].some(function (state) { return states.has(state); })) {
+				keys.push("guideStep4");
+			}
+			return keys;
 		}
 
 		function pendingActionItems(entries, kind) {
@@ -1438,26 +1530,46 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 
 		function recordGuide() {
 			if (!guide || pendingBusy) return;
-			var items = guide.entries.map(function (entry) {
-				// Match the journal's 300-character title cap so a single bounded
-				// chunk stays well below the route's default request-body limit.
+			if (!guideDiagnosisComplete() || guide.loading || guide.error) return;
+			var items = guide.entries.map(function (entry, index) {
+				var diagnosis = guide.diagnosis[index];
+				var code = null;
+				if (diagnosis.running || diagnosis.state === "running") code = "occupied";
+				else if (diagnosis.state === "activity" || diagnosis.state === "external"
+					|| Array.isArray(diagnosis.activities) && diagnosis.activities.length || diagnosis.lock && diagnosis.lock.state === "busy") code = "occupied";
+				else if (diagnosis.loaded || diagnosis.state === "loaded") code = "restart-required";
+				else if (diagnosis.state !== "free" && diagnosis.state !== "missing" && diagnosis.state !== "unavailable") code = "occupancy-unavailable";
+				if (!code) return null;
+				// Match the journal's title cap; the complete UTF-8 request body is
+				// sized independently below.
 				var item = { id: entry.id, scope: entry.batch ? "removed" : "archived", title: String(entry.title || entry.id).slice(0, 300) };
 				if (entry.batch) item.batch = entry.batch;
+				item.lastCode = code;
+				item.lastReason = diagnosisText(diagnosis).slice(0, 500);
 				return item;
-			});
+			}).filter(Boolean);
+			if (!items.length) return;
 			setPendingBusy(true);
-			// Route body limits are finite; post in bounded chunks so a guide with
-			// many long-titled entries cannot trip "request body too large". The
-			// journal de-duplicates by key, so a retry after a mid-way failure is safe.
-			var chunks = [];
-			for (var offset = 0; offset < items.length; offset += 50) chunks.push(items.slice(offset, offset + 50));
+			// The route caps UTF-8 bytes, not JavaScript characters. Size the complete
+			// serialized body dynamically so CJK titles/activity labels cannot turn a
+			// seemingly small fixed-size chunk into "request body too large".
+			var reason = { code: "restart-required", message: tr("errRestartRequired") };
+			var chunks = [], chunk = [];
+			items.forEach(function (item) {
+				var candidate = chunk.concat([item]);
+				if (chunk.length && utf8Bytes(JSON.stringify({ items: candidate, reason: reason })) > 60 * 1024) {
+					chunks.push(chunk);
+					chunk = [item];
+				} else chunk = candidate;
+			});
+			if (chunk.length) chunks.push(chunk);
 			var latestPending = null;
 			var chain = Promise.resolve();
 			chunks.forEach(function (chunk) {
 				chain = chain.then(function () {
 					return request("/pending/add", {
 						items: chunk,
-						reason: { code: "restart-required", message: tr("errRestartRequired") }
+						reason: reason
 					}).then(function (data) {
 						if (Array.isArray(data.items)) latestPending = data.items;
 					});
@@ -1497,22 +1609,54 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			});
 		}
 
+		function forgetInvalidPending() {
+			if (!guide || !guide.fromPending || pendingBusy || !guideDiagnosisComplete()) return;
+			var invalid = guide.entries.filter(function (entry, index) {
+				return ["missing", "unavailable"].includes(guide.diagnosis[index].state);
+			}).map(function (entry) {
+				var target = { id: entry.id, scope: entry.batch ? "removed" : "archived" };
+				if (entry.batch) target.batch = entry.batch;
+				return target;
+			});
+			if (!invalid.length) return;
+			var accepted = true;
+			try { accepted = window.confirm(tr("pendingForgetConfirm", { n: invalid.length })); }
+			catch (error) { accepted = false; }
+			if (!accepted) return;
+			var token = guide.token;
+			setPendingBusy(true);
+			request("/pending/forget", { items: invalid }).then(function (data) {
+				setPending(Array.isArray(data.items) ? data.items : []);
+				setGuide(function (current) { return current && current.token === token ? null : current; });
+				setToast({ kind: "ok", text: tr("pendingForgot", { n: invalid.length }) });
+			}).catch(function (error) {
+				setToast({ kind: "bad", text: tr("pendingFailed", { message: errorText(error.code, error.message) }) });
+			}).finally(function () {
+				setPendingBusy(false);
+			});
+		}
+
 		function pendingBanner() {
 			if (pending.length === 0 && !pendingWarning) return null;
 			var archived = pending.filter(function (entry) { return entry.scope !== "removed"; });
 			var removedPending = pending.filter(function (entry) { return entry.scope === "removed"; });
+			var archivedBatch = archived.slice(0, MAX_BATCH);
+			var removedBatch = removedPending.slice(0, MAX_BATCH);
+			var archivedLabel = archived.length > MAX_BATCH ? "pendingArchivedBatch" : "pendingArchived";
+			var removedLabel = removedPending.length > MAX_BATCH ? "pendingRemovedBatch" : "pendingRemoved";
 			return h("div", { key: "pending-banner", className: "am-pending-banner", role: "status", "aria-live": "polite" }, [
 				h("div", { key: "text", className: "am-pending-text" }, [
 					pending.length ? h("strong", { key: "title" }, tr("pendingTitle", { n: pending.length })) : null,
 					pending.length ? h("p", { key: "body" }, tr("pendingBody")) : null,
+					archived.length > MAX_BATCH || removedPending.length > MAX_BATCH ? h("p", { key: "batch", className: "am-help" }, tr("pendingBatchHint", { n: MAX_BATCH })) : null,
 					pendingWarning ? h("p", { key: "warning", className: "am-warning-text" }, hostDetail(pendingWarning)) : null
 				]),
 				h("div", { key: "actions", className: "am-pending-actions" }, [
-					archived.length ? button("continue-archived", tr("pendingArchived", { n: archived.length }), function () {
-						openConfirm("purge", pendingActionItems(archived), { force: true });
+					archivedBatch.length ? button("continue-archived", tr(archivedLabel, { n: archivedBatch.length, remaining: archived.length - archivedBatch.length }), function () {
+						openGuide(pendingActionItems(archivedBatch, "purge"), { pending: true });
 					}, locked || pendingBusy) : null,
-					removedPending.length ? button("continue-removed", tr("pendingRemoved", { n: removedPending.length }), function () {
-						openConfirm("discard", pendingActionItems(removedPending), { force: true });
+					removedBatch.length ? button("continue-removed", tr(removedLabel, { n: removedBatch.length, remaining: removedPending.length - removedBatch.length }), function () {
+						openGuide(pendingActionItems(removedBatch, "discard"), { pending: true });
 					}, locked || pendingBusy) : null,
 					button("clear-pending", tr("pendingClear"), clearPendingRecords, pendingBusy || locked)
 				])
@@ -1522,7 +1666,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		function guidePanel() {
 			if (guide === null) return null;
 			var allFree = guideAllFree();
+			var canRecord = !guide.loading && !guide.error && guideDiagnosisComplete() && guide.diagnosis.some(function (entry) {
+				return entry.state !== "free" && entry.state !== "missing" && entry.state !== "unavailable";
+			});
 			var diagnosis = Array.isArray(guide.diagnosis) ? guide.diagnosis : [];
+			var invalidPendingCount = guide.fromPending && guideDiagnosisComplete() ? diagnosis.filter(function (entry) {
+				return entry.state === "missing" || entry.state === "unavailable";
+			}).length : 0;
 			var labels = guide.entries.map(function (entry) { return entry.title || entry.id; });
 			return h("div", {
 				key: "guide", className: "am-modal-backdrop",
@@ -1535,6 +1685,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					h("p", { key: "intro", className: "am-guide-intro" }, tr("guideIntro")),
 					guide.loading ? h("p", { key: "checking", className: "am-guide-checking", role: "status" }, tr("guideChecking"))
 						: guide.error ? h("p", { key: "error", className: "am-warning-text", role: "alert" }, tr("guideUnavailable", { reason: guide.error }))
+						: !guideDiagnosisComplete() ? h("p", { key: "identity-mismatch", className: "am-warning-text", role: "alert" }, tr("guideIdentityMismatch"))
 						: h("ul", { key: "states", className: "am-guide-list" }, diagnosis.map(function (entry, index) {
 							var trees = worktreePaths(entry);
 							return h("li", { key: entry.id + ":" + (entry.batch || "") + ":" + index }, [
@@ -1547,15 +1698,16 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 							]);
 						})),
 					h("strong", { key: "steps-title", className: "am-guide-steps-title" }, tr("guideStepTitle")),
-					h("ol", { key: "steps", className: "am-guide-steps" }, [
-						tr("guideStep1"), tr("guideStep2"), tr("guideStep3"), tr("guideStep4"), tr("guideStep5")
-					].map(function (step, index) { return h("li", { key: index }, step); })),
+					h("ol", { key: "steps", className: "am-guide-steps" }, guideStepKeys(allFree).map(function (key) {
+						return h("li", { key: key }, tr(key));
+					})),
 					h("p", { key: "loopback", className: "am-help am-guide-loopback" }, tr("guideLoopback"))
 				]),
 				h("div", { key: "actions", className: "am-modal-actions" }, [
 					h("button", { key: "guide-close", type: "button", ref: cancelRef, className: "am-btn", disabled: pendingBusy, onClick: function () { setGuide(null); } }, tr("guideClose")),
 					button("guide-recheck", tr("guideRecheck"), recheckGuide, guide.loading || pendingBusy),
-					button("guide-record", tr("guideRecord"), recordGuide, pendingBusy),
+					canRecord ? button("guide-record", tr("guideRecord"), recordGuide, pendingBusy) : null,
+					invalidPendingCount ? button("guide-forget-invalid", tr("guideForgetInvalid", { n: invalidPendingCount }), forgetInvalidPending, pendingBusy) : null,
 					allFree && guide.kind ? button("guide-continue", tr("guideContinue"), continueGuide, pendingBusy) : null,
 					!guide.kind ? h("p", { key: "mixed-hint", className: "am-help" }, tr("guideMixed")) : null
 				])

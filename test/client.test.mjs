@@ -1159,10 +1159,10 @@ test('list refresh stores quarantine warnings returned alongside known entries',
 });
 
 test('version details toggle shares the version row and exposes its keyboard-accessible disclosure state', async () => {
-  const render = await pageRenderer(pageValues({ 19: { runtimeVersion: '0.5.0', installedVersion: '0.5.0', sourceKind: 'link', busy: false } }));
+  const render = await pageRenderer(pageValues({ 19: { runtimeVersion: '0.5.1', installedVersion: '0.5.1', sourceKind: 'link', busy: false } }));
   let tree = render();
   const line = findByClass(tree, 'am-version-line');
-  assert.ok(textOf(line).includes('v0.5.0'));
+  assert.ok(textOf(line).includes('v0.5.1'));
   const toggle = buttonNamed(line, '版本详情');
   assert.notEqual(toggle, undefined, 'the disclosure button is on the version row');
   assert.equal(toggle.props.type, 'button');
@@ -1173,8 +1173,8 @@ test('version details toggle shares the version row and exposes its keyboard-acc
   tree = render();
   const panel = findByClass(tree, 'am-version-details');
   assert.equal(panel.props.id, toggle.props['aria-controls']);
-  assert.ok(textOf(panel).includes('页面版本：v0.5.0'));
-  assert.ok(textOf(panel).includes('服务版本：0.5.0'));
+  assert.ok(textOf(panel).includes('页面版本：v0.5.1'));
+  assert.ok(textOf(panel).includes('服务版本：0.5.1'));
   assert.equal(buttonNamed(tree, '版本详情').props['aria-expanded'], true);
   buttonNamed(tree, '版本详情').props.onClick(event());
   assert.equal(findByClass(render(), 'am-version-details'), undefined);
@@ -1336,7 +1336,7 @@ test('a loaded session explains the restart path instead of only disabling delet
   assert.ok(textOf(guide).includes('当前 DSH 已加载该会话'));
   assert.ok(textOf(guide).includes('Cmd+Q'));
   assert.equal(buttonNamed(guide, '继续删除'), undefined);
-  assert.ok(buttonNamed(guide, '记录并在重启后继续'));
+  assert.ok(buttonNamed(guide, '记录，稍后继续'));
 });
 
 test('an activity-blocked session still offers the guide', async () => {
@@ -1359,6 +1359,8 @@ test('an activity-blocked session still offers the guide', async () => {
   await tick();
   const guide = findByClass(render(), 'am-guide-modal');
   assert.ok(textOf(guide).includes('同步任务'));
+  assert.ok(textOf(guide).includes('等待或结束上方列出的活动任务'));
+  assert.equal(textOf(guide).includes('Cmd+Q'), false, 'activity alone does not prescribe a restart');
   assert.equal(buttonNamed(guide, '继续删除'), undefined);
 });
 
@@ -1432,18 +1434,103 @@ test('guide continues to the normal preview only after the lock is free', async 
   assert.ok(textOf(modal).includes('彻底删除 1 条'));
 });
 
-test('the pending banner resumes the saved deletion scope', async () => {
+test('the pending banner rechecks before resuming the normal preview and confirmation', async () => {
   const pending = [{ id: ITEM.id, scope: 'archived', title: ITEM.title, at: Date.now(), lastCode: 'restart-required' }];
-  const render = await pageRenderer(pageValues({ 1: [ITEM], 27: pending }), { fetch: (url) => {
+  const calls = [];
+  let state = 'loaded';
+  const render = await pageRenderer(pageValues({ 1: [ITEM], 27: pending }), { fetch: (url, options) => {
+    calls.push({ url, body: options.body && JSON.parse(options.body) });
+    if (url.endsWith('/diagnose')) return response({ items: [{ id: ITEM.id, state, loaded: state === 'loaded', running: false, activities: [] }] });
     if (url.endsWith('/preview')) return response(preview('purge', [ITEM]));
     throw new Error(url);
   } });
   const tree = render();
   assert.ok(textOf(tree).includes('有 1 个会话待彻底删除'));
-  buttonNamed(tree, '继续删除 1 个已归档会话').props.onClick(event());
+  buttonNamed(tree, '重新检测 1 个已归档会话').props.onClick(event());
+  await tick();
+  let guide = findByClass(render(), 'am-guide-modal');
+  assert.ok(textOf(guide).includes('当前 DSH 已加载该会话'));
+  assert.equal(calls.some((call) => call.url.endsWith('/preview')), false, 'a pending reminder cannot bypass diagnosis');
+  state = 'free';
+  buttonNamed(guide, '重新检测').props.onClick(event());
+  await tick();
+  guide = findByClass(render(), 'am-guide-modal');
+  buttonNamed(guide, '继续删除').props.onClick(event());
   await tick();
   const modal = findByClass(render(), 'am-modal');
   assert.ok(textOf(modal).includes('彻底删除 1 条'));
+  assert.deepEqual(calls.map((call) => call.url.split('/').pop()), ['diagnose', 'diagnose', 'preview']);
+});
+
+test('the pending banner preserves Recently Deleted identity during diagnosis', async () => {
+  const entry = { id: REMOVED.id, scope: 'removed', batch: REMOVED.batch, title: REMOVED.title, at: Date.now(), lastCode: 'occupied' };
+  const calls = [];
+  let state = 'loaded';
+  const render = await pageRenderer(pageValues({ 0: 'removed', 2: [REMOVED], 27: [entry] }), { fetch: (url, options) => {
+    const body = options.body && JSON.parse(options.body);
+    calls.push({ url, body });
+    if (url.endsWith('/diagnose')) return response({ items: [{ id: REMOVED.id, state, loaded: state === 'loaded', running: false, activities: [] }] });
+    if (url.endsWith('/preview')) return response(preview('discard', [REMOVED]));
+    throw new Error(url);
+  } });
+  buttonNamed(render(), '重新检测 1 个最近删除会话').props.onClick(event());
+  await tick();
+  assert.equal(calls[0].url, '/archived-manager/diagnose');
+  assert.deepEqual(calls[0].body, { items: [{ id: REMOVED.id, batch: REMOVED.batch }] });
+  assert.ok(textOf(findByClass(render(), 'am-guide-modal')).includes(REMOVED.title));
+  state = 'free';
+  buttonNamed(findByClass(render(), 'am-guide-modal'), '重新检测').props.onClick(event());
+  await tick();
+  buttonNamed(findByClass(render(), 'am-guide-modal'), '继续删除').props.onClick(event());
+  await tick();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2].body, { action: 'discard', items: [{ id: REMOVED.id, batch: REMOVED.batch }] });
+  assert.ok(textOf(findByClass(render(), 'am-modal')).includes('彻底删除 1 条'));
+});
+
+test('pending continuation caps each recheck batch at 200 entries', async () => {
+  const pending = Array.from({ length: 201 }, (_, index) => ({ id: 'pending-' + index, scope: 'archived', title: '待删 ' + index, at: index }));
+  const requests = [];
+  const render = await pageRenderer(pageValues({ 27: pending }), { fetch: (url, options) => {
+    const body = options.body && JSON.parse(options.body);
+    if (url.endsWith('/diagnose')) {
+      requests.push(body);
+      return response({ items: body.items.map((item) => ({ ...item, state: 'loaded', loaded: true, running: false, activities: [] })) });
+    }
+    throw new Error(url);
+  } });
+  const tree = render();
+  assert.ok(textOf(tree).includes('每批最多 200 条'));
+  buttonNamed(tree, '重新检测本批 200 个已归档会话（剩余 1）').props.onClick(event());
+  await tick();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].items.length, 200);
+  assert.equal(requests[0].items.at(-1).id, 'pending-199');
+});
+
+test('an incomplete diagnosis never exposes continue deletion', async () => {
+  const entries = [ITEM, { ...ITEM, id: 'session-two', title: '第二个会话' }];
+  const render = await pageRenderer(pageValues({
+    29: { token: 'incomplete', kind: 'purge', entries, diagnosis: [{ id: ITEM.id, state: 'free', loaded: false, running: false, activities: [] }], loading: false, error: null },
+  }));
+  const guide = findByClass(render(), 'am-guide-modal');
+  assert.equal(buttonNamed(guide, '继续删除'), undefined);
+  assert.ok(textOf(guide).includes('当前状态无法完整确认'));
+});
+
+test('the guide reports combined loaded and external lock conditions', async () => {
+  const diagnosis = [{
+    id: ITEM.id, state: 'loaded', loaded: true, running: false, activities: [],
+    lock: { state: 'busy' }, holder: { name: 'DSH Helper', pid: 4242, self: false },
+  }];
+  const render = await pageRenderer(pageValues({
+    29: { token: 'combined', kind: 'purge', entries: [ITEM], diagnosis, loading: false, error: null },
+  }));
+  const text = textOf(findByClass(render(), 'am-guide-modal'));
+  assert.ok(text.includes('当前 DSH 已加载该会话'));
+  assert.ok(text.includes('DSH Helper'));
+  assert.ok(text.includes('Cmd+Q'));
+  assert.ok(text.includes('不要手动删除 session.lock'));
 });
 
 test('status polling sleeps while hidden, coalesces focus and preserves unchanged state', async () => {
@@ -2169,9 +2256,10 @@ test('unreadable-batch warnings keep their batch identity in the empty-trash con
 test('the guide posts pending records in bounded chunks so long titles cannot exceed the route body limit', async () => {
   const entries = Array.from({ length: 60 }, (_, index) => ({
     id: 'session-' + String(index).padStart(8, '0') + '-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    title: '很长的会话标题'.repeat(20),
+    title: '题'.repeat(300),
   }));
-  const diagnosis = entries.map((entry) => ({ id: entry.id, state: 'loaded', loaded: true, running: false, activities: [] }));
+  const diagnosis = entries.map((entry) => ({ id: entry.id, state: 'loaded', loaded: true, running: false,
+    activities: [{ kind: '活动', items: ['占'.repeat(200)] }] }));
   const requests = [];
   const stored = [];
   const render = await pageRenderer(pageValues({
@@ -2191,10 +2279,93 @@ test('the guide posts pending records in bounded chunks so long titles cannot ex
   const tree = render();
   assert.ok(textOf(findByClass(tree, 'am-guide-modal')).includes('保存需要保留的内容'));
   assert.equal(/1\. 保存需要保留/.test(textOf(findByClass(tree, 'am-guide-modal'))), false, 'guide steps are not double-numbered');
-  buttonNamed(findByClass(tree, 'am-guide-modal'), '记录并在重启后继续').props.onClick(event());
-  for (let i = 0; i < 6; i += 1) await tick();
-  assert.deepEqual(requests.map((body) => body.items.length), [50, 10]);
-  assert.equal(requests.every((body) => JSON.stringify(body).length < 64 * 1024), true);
+  buttonNamed(findByClass(tree, 'am-guide-modal'), '记录，稍后继续').props.onClick(event());
+  for (let i = 0; i < 12; i += 1) await tick();
+  assert.ok(requests.length > 1);
+  assert.equal(requests.every((body) => Buffer.byteLength(JSON.stringify(body), 'utf8') <= 60 * 1024), true);
+  assert.deepEqual(requests.flatMap((body) => body.items.map((item) => item.id)), entries.map((entry) => entry.id));
   assert.equal(render.state[29], null, 'the guide closes after the journal accepts the chunks');
   assert.equal(render.state[27].length, 60, 'the returned pending view is kept');
+});
+
+test('the guide records each actual blocker instead of overwriting every reason with restart-required', async () => {
+  const entries = [ITEM, { ...ITEM, id: 'session-loaded', title: '已加载会话' },
+    { ...ITEM, id: 'session-external', title: '外部占用会话' },
+    { ...ITEM, id: 'session-activity-loaded', title: '活动且已加载会话' },
+    { ...ITEM, id: 'session-loaded-external', title: '已加载且外部占用会话' }];
+  const diagnosis = [
+    { id: ITEM.id, state: 'running', loaded: true, running: true, activities: [] },
+    { id: 'session-loaded', state: 'loaded', loaded: true, running: false, activities: [] },
+    { id: 'session-external', state: 'external', loaded: false, running: false, activities: [], lock: { state: 'busy' }, holder: { name: 'DSH Helper', pid: 4242, self: false } },
+    { id: 'session-activity-loaded', state: 'activity', loaded: true, running: false, activities: [{ kind: '定时任务', items: ['同步'] }] },
+    { id: 'session-loaded-external', state: 'loaded', loaded: true, running: false, activities: [], lock: { state: 'busy' }, holder: { name: 'DSH Helper', pid: 4243, self: false } },
+  ];
+  let posted;
+  const render = await pageRenderer(pageValues({
+    29: { token: 'reason-token', kind: 'purge', entries, diagnosis, loading: false, error: null },
+  }), { fetch: (url, options) => {
+    if (url.endsWith('/pending/add')) {
+      posted = JSON.parse(options.body);
+      return response({ items: posted.items });
+    }
+    throw new Error(url);
+  } });
+  buttonNamed(findByClass(render(), 'am-guide-modal'), '记录，稍后继续').props.onClick(event());
+  await tick();
+  assert.equal(posted.items[0].lastCode, 'occupied');
+  assert.ok(posted.items[0].lastReason.includes('会话正在运行'));
+  assert.equal(posted.items[1].lastCode, 'restart-required');
+  assert.equal(posted.items[2].lastCode, 'occupied');
+  assert.ok(posted.items[2].lastReason.includes('DSH Helper'));
+  assert.equal(posted.items[3].lastCode, 'occupied');
+  assert.ok(posted.items[3].lastReason.includes('定时任务'));
+  assert.equal(posted.items[4].lastCode, 'occupied');
+  assert.ok(posted.items[4].lastReason.includes('DSH Helper'));
+});
+
+test('the guide rejects same-length diagnosis responses with missing or reordered identities', async () => {
+  const entries = [ITEM, { ...ITEM, id: 'session-other', title: '另一个会话' }];
+  for (const diagnosis of [
+    [{ id: ITEM.id, state: 'free' }, { id: ITEM.id, state: 'free' }],
+    [{ id: 'session-other', state: 'free' }, { id: ITEM.id, state: 'free' }],
+  ]) {
+    const render = await pageRenderer(pageValues({
+      29: { token: 'identity-token', kind: 'purge', entries, diagnosis, loading: false, error: null },
+    }));
+    const tree = render();
+    assert.ok(textOf(findByClass(tree, 'am-guide-modal')).includes('身份或顺序不一致'));
+    assert.equal(buttonNamed(findByClass(tree, 'am-guide-modal'), '继续删除', { optional: true }), undefined);
+  }
+});
+
+test('a stale entry cannot starve later pending batches and only its exact reminder is forgotten', async () => {
+  const pending = Array.from({ length: 201 }, (_, index) => ({ id: 'pending-' + index, scope: 'archived', title: '待删 ' + index, at: index }));
+  let posted;
+  let confirmation;
+  const render = await pageRenderer(pageValues({ 27: pending }), {
+    window: { confirm: (text) => { confirmation = text; return true; } },
+    fetch: (url, options) => {
+      const body = options.body && JSON.parse(options.body);
+      if (url.endsWith('/diagnose')) {
+        return response({ items: body.items.map((item, index) => ({ id: item.id, state: index === 0 ? 'missing' : 'free' })) });
+      }
+      if (url.endsWith('/pending/forget')) {
+        posted = body;
+        return response({ items: pending.slice(1) });
+      }
+      throw new Error(url);
+    },
+  });
+  buttonNamed(render(), '重新检测本批 200 个已归档会话（剩余 1）').props.onClick(event());
+  await tick();
+  const modal = findByClass(render(), 'am-guide-modal');
+  assert.equal(buttonNamed(modal, '继续删除', { optional: true }), undefined);
+  assert.equal(buttonNamed(modal, '记录，稍后继续', { optional: true }), undefined);
+  buttonNamed(modal, '清除 1 条失效提醒').props.onClick(event());
+  await tick();
+  assert.ok(confirmation.includes('不会删除文件'));
+  assert.deepEqual(posted, { items: [{ id: 'pending-0', scope: 'archived' }] });
+  assert.equal(render.state[27].length, 200);
+  assert.equal(render.state[29], null);
+  assert.ok(buttonNamed(render(), '重新检测 200 个已归档会话'));
 });

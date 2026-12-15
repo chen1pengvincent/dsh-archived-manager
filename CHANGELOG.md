@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.5.1 (2026-12-15)
+
+Client UX patch for DSH 0.3.x. The compatibility boundary is unchanged:
+`engines.dsh: ^0.3.0-rc.1` accepts 0.3.0-rc.1 through <0.4.0. New-kernel users
+should install v0.5.1; older kernels (DSH < 0.3.0) remain on the preserved
+[v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5)
+release and its pinned tarball.
+
+### Added
+- A pre-action occupancy wizard for `running`, `occupied`,
+  `restart-required` and `occupancy-unavailable`: re-run diagnostics, continue
+  only after the lock is released, or explicitly record the item for later.
+- Exact per-session pending reminders that clear after a successful repair and
+  cannot be accidentally carried over by tab switches or stale responses.
+- UTF-8-aware request chunking with a 60 KiB budget and at most 200 sessions per
+  operation; the visible batch size is reported before submission.
+- A dedicated new-kernel Release repository, separate from the legacy 0.4.x
+  repository and its Latest pointer. Target packages must retain the exact
+  `engines.dsh` declaration; verification happens before removing the existing
+  installation.
+
+### Fixed
+- Busy/active-session diagnostics no longer incorrectly prescribe only a DSH
+  restart; lock state and the available next action determine the guidance.
+- Asynchronous diagnostics and destructive-action responses are guarded against
+  out-of-order completion and selection changes.
+- Restarting never auto-executes pending deletions; every continuation requires
+  fresh validation and explicit confirmation.
+
+### Documentation and verification
+- README now provides separate pinned v0.5.1 and v0.4.5 installation tracks and
+  warns old-kernel users not to use `latest`, `main` or unversioned Git sources.
+- 296/296 tests pass; release packaging and verification run on the DSH 0.3.0-rc.2
+  bundled Node 24 runtime, with an additional rejection check for DSH 0.2.2.
+
 ## 0.5.0 (2026-12-15)
 
 DSH 0.3.x compatibility and robustness release. Requires DSH 0.3.x
