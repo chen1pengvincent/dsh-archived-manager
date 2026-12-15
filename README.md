@@ -6,7 +6,9 @@
 
 [中文文档](#dsh-archived-manager) · [English](#english) · [Releases](https://github.com/chen1pengvincent/dsh-archived-manager/releases)
 
-当前版本 **0.4.4**。归档和即时撤销由 DSH 原生侧栏提供。插件管理归档后的检索、恢复、清理和文件定位。
+当前版本 **0.4.5（legacy）**。归档和即时撤销由 DSH 原生侧栏提供。插件管理归档后的检索、恢复、清理和文件定位。
+
+> 本版本只支持 **DSH < 0.3.0-rc.1**。DSH 0.3+ 请使用独立发布仓库 `chen1pengvincent/dsh-archived-manager-dsh03` 的最新稳定版。v0.4.5 相对 v0.4.4 只增加内核兼容声明，防止新内核误装旧插件；功能代码不变。
 
 ## 功能
 
@@ -28,7 +30,7 @@
 2. 输入以下 spec：
 
    ```text
-   github:chen1pengvincent/dsh-archived-manager#v0.4.4
+   github:chen1pengvincent/dsh-archived-manager#v0.4.5
    ```
 
 3. 安装后**完全退出并重新打开 DSH**，再硬刷新页面（macOS：`Cmd+Shift+R`）。
@@ -38,7 +40,7 @@
 
 ```json
 {"action":"remove_bundle","target":"dsh-archived-manager"}
-{"action":"install_bundle","target":"github:chen1pengvincent/dsh-archived-manager#v0.4.4"}
+{"action":"install_bundle","target":"github:chen1pengvincent/dsh-archived-manager#v0.4.5"}
 ```
 
 v0.3.0 起可在会话管理页手动检查稳定版并更新。更新控制页会固定目标版本，在卸载前下载并校验安装包；旧插件卸载后，该页仍可展示安装结果，并在失败时提供重试或恢复入口。安装成功后按提示重新打开页面或重启 DSH。
@@ -192,6 +194,11 @@ v0.3.0 起为安全只识别带版本号的会话格式，导致早期无版本�
 
 ## 更新记录
 
+### v0.4.5
+
+- 增加 `engines.dsh: <0.3.0-rc.1`，让新内核在安装或启用前拒绝 legacy 包。
+- 功能代码与 v0.4.4 保持一致；旧内核可以继续使用原页内更新通道升级到此版本。
+
 ### v0.4.4
 
 - 逐帧、逐行核验会话日志，减少大日志的峰值内存。查看关联文件时只为最高日志版本建立索引。
@@ -289,7 +296,7 @@ npm pack
 Open **DSH → Settings → Plugins → Install** and enter:
 
 ```text
-github:chen1pengvincent/dsh-archived-manager#v0.4.4
+github:chen1pengvincent/dsh-archived-manager#v0.4.5
 ```
 
 Fully restart DSH after installation, hard-refresh the Web UI, then open **Settings → Session Manager**. Node.js 24+ is needed only for development and tests.

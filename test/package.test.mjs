@@ -8,7 +8,8 @@ test('package exposes localized plugin metadata and the DSH bundle contract', as
   const pkg = await readJson('../package.json');
   const en = await readJson('../locale/en.json');
   const zh = await readJson('../locale/zh.json');
-  assert.equal(pkg.version, '0.4.4');
+  assert.equal(pkg.version, '0.4.5');
+  assert.equal(pkg.engines.dsh, '<0.3.0-rc.1');
   assert.deepEqual(pkg.dsh, {
     bundle: { patch: './cordis.patch.yml' },
     client: { platform: 'web' },

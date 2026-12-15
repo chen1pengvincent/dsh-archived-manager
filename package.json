@@ -1,6 +1,6 @@
 {
   "name": "dsh-archived-manager",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "DSH (DeepSeek Harness) plugin to manage archived sessions: native unarchive, recoverable quarantine, permanent purge, search/filter/sort, and retention.",
   "type": "module",
   "main": "lib/index.js",
@@ -52,7 +52,8 @@
     }
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "dsh": "<0.3.0-rc.1"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs"
