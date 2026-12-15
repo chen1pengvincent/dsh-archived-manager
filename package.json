@@ -1,7 +1,7 @@
 {
   "name": "dsh-archived-manager",
-  "version": "0.4.4",
-  "description": "DSH (DeepSeek Harness) 会话归档与回收站清理插件：搜索/筛选/排序已归档会话、还原到侧边栏、移入最近删除（回收站）、彻底删除并连带清理关联 .ACP.sqlite 上下文库与附件、检测宿主文件占用并支持重启自动清理。Manage archived sessions with native unarchive, recoverable Recently Deleted trash, permanent purge, companion ACP database/attachment cleanup, file-lock diagnostics, and scheduled retention.",
+  "version": "0.5.0",
+  "description": "DSH (DeepSeek Harness) 会话归档与回收站清理插件：搜索/筛选/排序已归档会话、还原到侧边栏、移入最近删除（回收站）、彻底删除并连带清理会话无头投影缓存记录、附件占用统计、检测宿主文件占用并支持重启自动清理。Manage archived sessions with native unarchive, recoverable Recently Deleted trash, permanent purge, identity-checked projection-cache cleanup, file-lock diagnostics, retained-worktree warnings, and scheduled retention. Requires DSH 0.3.x (engines.dsh ^0.3.0-rc.1); not compatible with DSH < 0.3.0.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -10,14 +10,17 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./locale/en.json": "./locale/en.json",
-    "./locale/zh.json": "./locale/zh.json"
+    "./locale/zh.json": "./locale/zh.json",
+    "./icon": "./icon.svg"
   },
   "files": [
     "lib/",
     "client/",
     "locale/",
     "docs/",
+    "icon.svg",
     "cordis.patch.yml",
+    "CHANGELOG.md",
     "README.md",
     "LICENSE"
   ],
@@ -50,7 +53,6 @@
     "disk-cleanup",
     "retention",
     "file-lock",
-    "acp-sqlite",
     "desktop",
     "会话管理",
     "归档管理",
@@ -59,7 +61,10 @@
     "最近删除",
     "彻底删除",
     "磁盘清理",
-    "文件占用"
+    "文件占用",
+    "projection-cache",
+    "worktree",
+    "dsh-0.3"
   ],
   "dsh": {
     "bundle": {
@@ -70,9 +75,13 @@
     }
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "dsh": "^0.3.0-rc.1"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:matrix": "node scripts/dev/test-matrix.mjs",
+    "pack:local": "node scripts/dev/pack.mjs",
+    "verify:local": "node scripts/dev/verify.mjs"
   }
 }

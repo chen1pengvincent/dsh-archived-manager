@@ -220,11 +220,12 @@ test('known host origin rejects matching attacker Host/Origin and serves update 
   assert.equal(denied.status, 403);
   const local = await call(health, { headers: { host: '127.0.0.1:43120', origin: 'http://127.0.0.1:43120' } });
   assert.equal(local.status, 200);
-  const status = await call(route(routes, '/archived-manager/update/status'), { headers: { host: '127.0.0.1:43120' } });
-  assert.equal(status.status, 200);
-  assert.equal(status.json.runtimeVersion, PACKAGE_VERSION);
-  assert.equal(status.json.canUpdate, false, 'missing host manager is reported without breaking archive routes');
-  assert.equal(status.json.installedVersion, null);
+  // The update status route is survivor-owned (registered directly on the web
+  // server so it outlives this fiber); the fiber route table only carries the
+  // check/prepare calls.
+  assert.equal(route(routes, '/archived-manager/update/status'), undefined);
+  assert.ok(route(routes, '/archived-manager/update/check'), 'fiber still exposes the explicit check call');
+  assert.ok(route(routes, '/archived-manager/update/prepare'), 'fiber still exposes the explicit prepare call');
 });
 
 test('list reports protected unreadable quarantine content without calling it empty', async () => {

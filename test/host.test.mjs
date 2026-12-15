@@ -79,7 +79,9 @@ function fakeCtx(home, archivedIds, options = {}) {
     header: { id, cwd: '/tmp/proj', createdAt: 1700000000000 },
     sizeBytes: 42,
   }));
+  const emitted = [];
   const ctx = {
+    emit(name, ...args) { emitted.push([name, ...args]); },
     get(name) {
       if (name === 'dshHomePath') return () => home;
       if (name === 'workspaceRegistry') return registry;
@@ -90,7 +92,7 @@ function fakeCtx(home, archivedIds, options = {}) {
       return undefined;
     },
   };
-  return { ctx, calls, registry, entity, state };
+  return { ctx, calls, registry, entity, state, emitted };
 }
 
 async function timesOf(manager) {
@@ -320,14 +322,14 @@ test('unarchive uses the native registry action, leaves files in place and forge
   assert.equal(registry.archivedSessionIds.length, 0);
 });
 
-test('unarchive refuses a record whose files are gone', async () => {
+test('unarchive clears a record whose files are gone, matching native DSH semantics', async () => {
   const home = await makeHome([]);
   const { ctx, calls } = fakeCtx(home, [C]);
   const manager = createManager(ctx);
   const results = await manager.unarchive([C]);
-  assert.equal(results[0].ok, false);
-  assert.equal(results[0].code, 'files-missing');
-  assert.deepEqual(calls.unarchive, []);
+  assert.equal(results[0].ok, true);
+  assert.equal(results[0].action, 'unarchive');
+  assert.deepEqual(calls.unarchive, [C]);
 });
 
 test('discard permanently removes one quarantine entry only after confirmation', async () => {
@@ -749,4 +751,15 @@ test('pending deletion records are minimal, deduplicated and removable', async (
   assert.equal(raw.includes('session.v4'), false);
   await manager.forgetPending([{ id: A }]);
   assert.deepEqual(await manager.pending(), []);
+});
+
+
+test('removing a Session notifies the client Session list (api-session/removed)', async () => {
+  const home = await makeHome([A, B]);
+  const { ctx, emitted } = fakeCtx(home, [A, B]);
+  const manager = createManager(ctx);
+  await purgeConfirmed(manager, [A]);
+  assert.ok(emitted.some(([name, id]) => name === 'api-session/removed' && id === A), 'purge emits removal for its id');
+  await manager.hide([B]);
+  assert.ok(emitted.some(([name, id]) => name === 'api-session/removed' && id === B), 'hide emits removal for its id');
 });

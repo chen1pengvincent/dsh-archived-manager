@@ -42,7 +42,7 @@ async function fixture(t) {
     sessionPersistence: { list: async () => [{ header: { id: A, cwd: workspace } }] },
     agents: { get: () => state.running ? { status: 'running' } : undefined },
     fs: { processPathFromHostPath: (path) => path, resolve: async (path) => resolve(path), processPath: (path) => path },
-    sessionController: { workspaceDesktop: () => ({ available: true }), async openWorkspacePath() { throw new Error('unused'); } },
+    desktopFiles: { canOpen: () => true, hostDesktop: () => ({ name: 'fixture', available: true, fileManager: 'finder' }), async open() { throw new Error('unused'); } },
   };
   return { home, dir, state, manager: createManager({ get: (name) => services[name] }, { lockFile: async () => {} }) };
 }
@@ -86,6 +86,16 @@ test('legacy v0 rejects a packed row whose covered range does not line up', () =
   assert.throws(() => decodeLog(legacyLog(HEADER, noPayload), 'session.jsonl.zstd', A), { code: 'protected-content' });
   const badDt = [...head, { type: 'text-chunks', seq0: 1, time0: 2, data: { turn: 1, step: 1, index: 0, dt: [1, 2], texts: ['a', 'b', 'c', 'd'] } }];
   assert.throws(() => decodeLog(legacyLog(HEADER, badDt), 'session.jsonl.zstd', A), { code: 'protected-content' });
+});
+
+test('released side and rewind session origins are accepted while unknown origins stay protected', () => {
+  assert.equal(decodeLog(legacyLog({ ...HEADER, origin: 'side' }, ROWS), 'session.jsonl.zstd', A).header.origin, 'side');
+  assert.equal(decodeLog(legacyLog({ ...HEADER, origin: 'rewind' }, ROWS), 'session.jsonl.zstd', A).header.origin, 'rewind');
+  assert.equal(decodeLog(legacyLog({ ...HEADER, origin: 'subagent' }, ROWS), 'session.jsonl.zstd', A).header.origin, 'subagent');
+  assert.throws(
+    () => decodeLog(legacyLog({ ...HEADER, origin: 'future-origin' }, ROWS), 'session.jsonl.zstd', A),
+    { code: 'protected-content' },
+  );
 });
 
 test('purge deletes a legacy v0 session that has no isSeeded header field', async (t) => {

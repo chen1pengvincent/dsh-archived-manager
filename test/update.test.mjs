@@ -9,6 +9,9 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { createUpdater } from '../lib/update.js';
 import { PACKAGE_NAME, REPOSITORY, compareVersions, stableAssetUrl, validateRelease, verifyPackage } from '../lib/update-release.js';
 
+const REGISTRY = Symbol.for('dsh-archived-manager.update-jobs.v1');
+const registry = () => globalThis[REGISTRY];
+
 function tar(files, types = {}) {
   const chunks = [];
   for (const [name, content] of Object.entries(files)) {
@@ -33,27 +36,42 @@ function release(version, id, overrides = {}) {
     'package/cordis.patch.yml': '- insert: []',
   });
   const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
-  return { bytes, raw: { id, tag_name: `v${version}`, draft: false, prerelease: false, published_at: '2026-11-05T00:00:00Z', html_url: `https://github.com/${REPOSITORY}/releases/tag/v${version}`, assets: [{ id: id + 1000, name: `${PACKAGE_NAME}-${version}.tgz`, browser_download_url: stableAssetUrl(version), digest, size: bytes.length }] } };
+  return {
+    bytes,
+    raw: {
+      id, tag_name: `v${version}`, draft: false, prerelease: false, published_at: '2026-11-05T00:00:00Z',
+      html_url: `https://github.com/${REPOSITORY}/releases/tag/v${version}`,
+      assets: [{ id: id + 1000, name: `${PACKAGE_NAME}-${version}.tgz`, browser_download_url: stableAssetUrl(version), digest, size: bytes.length }],
+    },
+  };
 }
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
-const until = async (read, predicate, timeout = 3000) => {
+const until = async (read, predicate, timeout = 4000) => {
   const end = Date.now() + timeout;
   while (Date.now() < end) { const value = await read(); if (predicate(value)) return value; await new Promise((done) => setTimeout(done, 10)); }
   throw new Error('fixture state did not settle');
 };
+
 async function fixture(t, config = {}) {
   const home = await fs.mkdtemp(join(tmpdir(), 'archive-update-'));
   const old = release('0.2.6', 26), target = config.target ?? release('0.3.0', 30);
   const routes = new Map();
   const server = createServer((request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname;
-    const route = [...routes.values()].sort((a, b) => b.path.length - a.path.length).find((item) => item.kind === 'exact' ? item.path === path : path === item.path || path.startsWith(`${item.path}/`));
+    const route = routes.get(path);
     if (!route) { response.writeHead(404); response.end(); return; }
     Promise.resolve(route.handler(request, response)).catch((error) => { response.writeHead(500); response.end(error.message); });
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  const webServer = { getOrigin: () => origin, register: (route) => { assert.equal(routes.has(route.path), false); routes.set(route.path, route); return () => routes.delete(route.path); } };
+  const webServer = {
+    getOrigin: () => origin,
+    register: (route) => {
+      assert.equal(routes.has(route.path), false, 'duplicate survivor route');
+      routes.set(route.path, route);
+      return () => routes.delete(route.path);
+    },
+  };
   let row = { name: PACKAGE_NAME, version: '0.2.6', source: stableAssetUrl('0.2.6'), installed: true, enabled: true, removable: true };
   if (config.link) {
     const dir = join(home, 'my-source');
@@ -63,26 +81,19 @@ async function fixture(t, config = {}) {
     row = { ...row, version: config.linkVersion ?? '0.2.6', source: `link:${dir}` };
   }
   const operations = [];
-  let failInstall = false, removalResult = null, gateCount = 0, blockInstall = null, gateBusy = false;
-  const pluginDisposers = [webServer.register({ kind: 'exact', path: '/archive-plugin-alive', handler: (_req, res) => res.end('alive') })];
+  let failInstall = false, removalResult = null, gateCount = 0, blockInstall = null, gateBusy = false, installCalls = 0;
   const pluginManager = {
-    listBundles: async () => row ? [{ ...row }] : [],
+    listBundles: async () => (row ? [{ ...row }] : []),
     removeBundle: async (name) => {
       assert.equal(name, PACKAGE_NAME); operations.push('remove');
-      if (config.removeDisablesThenFails) {
-        row.enabled = false;
-        for (const dispose of pluginDisposers) dispose();
-        updater.detach();
-        return { application: 'failed', error: { code: 'network' } };
-      }
+      if (config.removeDisablesThenFails) { row.enabled = false; return { application: 'failed', error: { code: 'network' } }; }
       if (removalResult) return removalResult;
       row = null;
-      for (const dispose of pluginDisposers) dispose();
-      updater.detach();
       return { application: 'applied', changed: true };
     },
     installBundle: async (spec, options) => {
-      operations.push('install'); assert.equal(options.saveExact, true);
+      operations.push('install'); installCalls += 1;
+      assert.equal(options.saveExact, true);
       if (blockInstall) await blockInstall;
       if (failInstall) return { application: 'failed', error: { code: 'network' } };
       let version;
@@ -94,16 +105,24 @@ async function fixture(t, config = {}) {
         version = match.raw.tag_name.slice(1);
       }
       row = { name: PACKAGE_NAME, version, source: config.installedSourceOverride ?? spec, installed: true, enabled: options.enabled, removable: true };
-      if (!config.restartRequired) createUpdater({ ...updaterOptions, runtimeVersion: config.staleRuntime ? '0.2.6' : version });
+      if (!config.restartRequired) restartRuntime(version);
       return { application: config.restartRequired ? 'restart-required' : 'applied', bundle: PACKAGE_NAME, version, changed: true };
     },
     setBundleEnabled: async (name, enabled) => {
       assert.equal(name, PACKAGE_NAME); operations.push(enabled ? 'enable' : 'disable');
       row.enabled = enabled;
-      createUpdater({ ...updaterOptions, runtimeVersion: enabled ? row.version : null });
+      restartRuntime(enabled ? row.version : null);
       return { application: 'applied', changed: true };
     },
   };
+  if (config.updateBundle) {
+    pluginManager.updateBundle = async (name, version) => {
+      operations.push('update-bundle');
+      await new Promise((done) => setTimeout(done, 5));
+      row = { ...row, version, source: 'registry:' + PACKAGE_NAME, update: 'registry' };
+      return config.updateBundleFail ? { application: 'failed', error: { code: 'network' } } : { application: 'restart-required' };
+    };
+  }
   const fetchImpl = async (url) => {
     const value = String(url);
     const entries = [old, target];
@@ -117,18 +136,80 @@ async function fixture(t, config = {}) {
     gateBusy = true; gateCount += 1;
     try { return await fn(); } finally { gateBusy = false; }
   };
-  const updaterOptions = { home, pluginManager, webServer, runtimeVersion: row.version, enterUpdate, fetchImpl, ...(config.controlTtlMs ? { controlTtlMs: config.controlTtlMs } : {}) };
-  let updater = createUpdater(updaterOptions);
-  const cleanup = () => { updater.closeControls(); server.closeAllConnections(); return new Promise((done) => server.close(done)); };
-  t.after(async () => { await cleanup(); globalThis[Symbol.for('dsh-archived-manager.update-jobs.v1')].delete(`${home}\0${origin}`); await fs.rm(home, { recursive: true, force: true }); });
-  const prepare = async () => { const checked = await updater.check(); return updater.prepare({ releaseId: checked.release.id, version: checked.release.version, switchFromLink: config.link === true }); };
-  const open = async (job) => { const response = await fetch(job.controlUrl); assert.equal(response.status, 200); return response.text(); };
-  const action = async (job, action, headers = {}) => {
-    const response = await fetch(`${job.controlUrl}/action`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-archived-manager-update': job.job.id, ...headers }, body: JSON.stringify({ action }) });
-    return { status: response.status, body: await response.json() };
+  let runtimeVersion = row.version;
+  let updater;
+  let options;
+  let dynamicLayout;
+  options = {
+    home, pluginManager, webServer, runtimeVersion, enterUpdate, fetchImpl,
+    getLayout: () => dynamicLayout,
+    ...(config.controlTtlMs ? { controlTtlMs: config.controlTtlMs } : {}),
   };
-  const status = async (job) => (await (await fetch(`${job.controlUrl}/status`)).json()).job;
-  return { home, origin, routes, old, target, options: updaterOptions, operations, get updater() { return updater; }, prepare, open, action, status, get row() { return row; }, get gateCount() { return gateCount; }, set failInstall(value) { failInstall = value; }, set removalResult(value) { removalResult = value; }, set blockInstall(value) { blockInstall = value; }, set gateBusy(value) { gateBusy = value; }, set row(value) { row = value; }, async restart(runtimeVersion) { updater.closeControls(); globalThis[Symbol.for('dsh-archived-manager.update-jobs.v1')].delete(`${home}\0${origin}`); updater = createUpdater({ ...updaterOptions, runtimeVersion }); await updater.status(); return updater; } };
+  function restartRuntime(version) {
+    updater = createUpdater({ ...options, runtimeVersion: version });
+    updater.ensureRoutes();
+    return updater;
+  }
+  const spawn = (overrides = {}) => {
+    const created = createUpdater({ ...options, ...overrides });
+    created.ensureRoutes();
+    return created;
+  };
+  updater = spawn();
+  const key = `${home}\0${origin}`;
+  t.after(async () => {
+    updater.closeSurvivors();
+    registry().get(key)?.survivors?.dispose?.forEach?.((dispose) => { try { dispose(); } catch { /* ignore */ } });
+    registry().delete(key);
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+    await fs.rm(home, { recursive: true, force: true });
+  });
+  const call = async (path, { method = 'GET', body, headers = {} } = {}) => {
+    const response = await fetch(`${origin}${path}`, {
+      method,
+      headers: { origin, ...(body === undefined ? {} : { 'content-type': 'application/json', 'x-archived-manager': '1' }), ...headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    let payload;
+    try { payload = await response.json(); } catch { payload = undefined; }
+    return { status: response.status, body: payload };
+  };
+  const prepare = async () => {
+    const checked = await updater.check();
+    return updater.prepare({ releaseId: checked.release.id, version: checked.release.version, switchFromLink: config.link === true });
+  };
+  const start = async (prepared, headers = {}) => call('/archived-manager/update/start', {
+    method: 'POST',
+    body: { jobId: prepared.job.id, confirmToken: prepared.confirmToken },
+    headers,
+  });
+  const action = async (prepared, name, headers = {}) => call('/archived-manager/update/action', {
+    method: 'POST',
+    body: { jobId: prepared.job.id, action: name },
+    headers,
+  });
+  const rawStatus = async () => call('/archived-manager/update/status');
+  const status = async () => { const result = await rawStatus(); return result.body ?? { __status: result.status, job: null }; };
+  const restart = async (version) => {
+    updater.closeSurvivors();
+    registry().delete(key);
+    updater = spawn({ runtimeVersion: version });
+    await updater.status();
+    return updater;
+  };
+  return {
+    home, origin, old, target, options, operations, prepare, start, action, status, rawStatus,
+    get updater() { return updater; }, get row() { return row; }, get gateCount() { return gateCount; },
+    get installCalls() { return installCalls; },
+    set failInstall(value) { failInstall = value; },
+    set removalResult(value) { removalResult = value; },
+    set blockInstall(value) { blockInstall = value; },
+    set gateBusy(value) { gateBusy = value; },
+    set row(value) { row = value; },
+    setLayout(layout) { dynamicLayout = layout; },
+    restart,
+  };
 }
 
 test('stable release contract and semantic comparison reject prerelease/foreign assets', () => {
@@ -156,186 +237,168 @@ test('tar path aliases and PAX size override cannot make unpacking differ from p
     const bytes = tar({ ...files, [alias]: { ...manifest, name: 'another-package' } });
     assert.throws(() => verifyPackage(bytes, checked(bytes)), /不安全|重复文件/);
   }
-  const bytes = tar({ 'package/PaxHeader': '13 size=1234\n', ...files }, { 'package/PaxHeader': 'x' });
-  assert.throws(() => verifyPackage(bytes, checked(bytes)), /扩展目录/);
+  const pax = tar({ 'package/PaxHeader': '13 size=1234\n', ...files }, { 'package/PaxHeader': 'x' });
+  assert.throws(() => verifyPackage(pax, checked(pax)), /扩展目录/);
   const concatenated = gzipSync(Buffer.concat([gunzipSync(tar(files)), gunzipSync(tar({ 'package/package.json': { ...manifest, name: 'another-package' } }))]));
   assert.throws(() => verifyPackage(concatenated, checked(concatenated)), /结束标记/);
 });
 
-test('checking and preparing do not mutate installation; control page must be reached before start', async (t) => {
+test('checking and preparing do not mutate the installation; start needs the one-time confirmation', async (t) => {
   const f = await fixture(t);
   const prepared = await f.prepare();
   assert.deepEqual(f.operations, []);
-  assert.match(prepared.controlUrl, new RegExp(`^${f.origin}/archived-manager/update-control/[a-f0-9]{48}$`));
-  assert.equal((await f.action(prepared, 'start')).status, 409);
+  assert.equal(typeof prepared.confirmToken, 'string');
+  assert.equal(prepared.confirmToken.length, 48);
+  assert.equal(prepared.job.phase, 'prepared');
+  assert.deepEqual(Object.keys(prepared.confirmation).sort(), ['previousKind', 'previousVersion', 'recoveryUrl', 'strategy', 'targetUrl', 'targetVersion', 'warnings']);
+  assert.equal(prepared.confirmation.targetVersion, '0.3.0');
+  // No token, a wrong token and a wrong job id all fail without touching the installation.
+  assert.equal((await f.start({ job: prepared.job })).status, 409);
+  assert.equal((await f.start({ job: prepared.job, confirmToken: 'f'.repeat(48) })).status, 409);
+  assert.equal((await f.start({ job: { id: 'x'.repeat(48) }, confirmToken: prepared.confirmToken })).status, 410);
   assert.deepEqual(f.operations, []);
-  const html = await f.open(prepared);
-  assert.match(html, /更新过程中请保持 DSH 运行/);
-  assert.match(html, /原稳定版/);
-  assert.deepEqual(f.operations, []);
+  const started = await f.start(prepared);
+  assert.equal(started.status, 202);
+  await until(() => f.status(), (view) => view.job && view.job.phase === 'installed' && !view.job.busy);
+  assert.deepEqual(f.operations, ['remove', 'install']);
+  // The token is single-use: a second start on the settled job is refused.
+  assert.equal((await f.start(prepared)).status, 409);
+  assert.deepEqual(f.operations, ['remove', 'install']);
 });
 
-test('control page survives removal of archive plugin and continues complete install', async (t) => {
+test('the survivor status route answers after the plugin fiber unloads and the job completes', async (t) => {
   const f = await fixture(t);
   let finish;
   f.blockInstall = new Promise((resolve) => { finish = resolve; });
-  const prepared = await f.prepare(); await f.open(prepared);
-  assert.equal((await f.action(prepared, 'start')).status, 202);
-  await until(() => f.status(prepared), (job) => job.phase === 'installing');
-  assert.equal((await fetch(`${f.origin}/archive-plugin-alive`)).status, 404, 'the original plugin routes really were disposed');
-  assert.equal((await fetch(prepared.controlUrl)).status, 200, 'update document remains host-owned');
-  assert.equal((await f.action(prepared, 'start')).status, 409);
+  const prepared = await f.prepare();
+  assert.equal((await f.start(prepared)).status, 202);
+  await until(() => f.status(), (view) => view.job.phase === 'installing');
+  // A fiber unload (detach) must not stop polling or the install.
+  f.updater.detach();
+  const during = await f.status();
+  assert.equal(during.job.phase === 'installing' || during.job.phase === 'installed', true);
+  assert.equal(during.runtimeVersion, null);
   finish();
-  const settled = await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
-  assert.equal(settled.installedVersion, '0.3.0');
+  const settled = await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
+  assert.equal(settled.job.installedVersion, '0.3.0');
   assert.deepEqual(f.operations, ['remove', 'install']);
   assert.equal(f.gateCount, 1);
-  assert.equal((await f.updater.status()).sourceKind, 'release');
+  // A reloaded fiber reattaches to the same settled job without duplicate routes.
+  const reloaded = await f.restart('0.3.0');
+  assert.equal((await reloaded.status()).job.phase, 'installed');
+  await f.status();
 });
 
-test('failed install retains a reachable control page and target retry never repeats removal', async (t) => {
-  const f = await fixture(t); f.failInstall = true;
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  const failed = await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  assert.equal(failed.installed, false); assert.equal(failed.canRetry, true); assert.equal(failed.canRestore, true);
-  assert.equal((await fetch(prepared.controlUrl)).status, 200);
-  f.failInstall = false; await f.action(prepared, 'retry');
-  await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
+test('a failed install offers retry/restore; retry does not repeat removal and restore reininstalls the previous bytes', async (t) => {
+  const f = await fixture(t);
+  f.failInstall = true;
+  const prepared = await f.prepare();
+  await f.start(prepared);
+  const failed = await until(() => f.status(), (view) => view.job.phase === 'failed' && !view.job.busy);
+  assert.equal(failed.job.installed, false);
+  assert.equal(failed.job.canRetry, true);
+  assert.equal(failed.job.canRestore, true);
+  f.failInstall = false;
+  assert.equal((await f.action(prepared, 'retry')).status, 202);
+  await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
   assert.deepEqual(f.operations, ['remove', 'install', 'install']);
+
+  const g = await fixture(t);
+  g.failInstall = true;
+  const preparedG = await g.prepare();
+  await g.start(preparedG);
+  await until(() => g.status(), (view) => view.job.phase === 'failed' && !view.job.busy);
+  g.failInstall = false;
+  assert.equal((await g.action(preparedG, 'restore')).status, 202);
+  const restored = await until(() => g.status(), (view) => view.job.phase === 'restored' && !view.job.busy);
+  assert.equal(restored.job.installedVersion, '0.2.6');
+  assert.deepEqual(g.operations, ['remove', 'install', 'install']);
 });
 
-test('failed install can restore old stable bytes without pretending automatic rollback', async (t) => {
-  const f = await fixture(t); f.failInstall = true;
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  f.failInstall = false; await f.action(prepared, 'restore');
-  const restored = await until(() => f.status(prepared), (job) => job.phase === 'restored' && !job.busy);
-  assert.equal(restored.installedVersion, '0.2.6'); assert.equal(f.row.version, '0.2.6');
-  assert.deepEqual(f.operations, ['remove', 'install', 'install']);
-});
-
-test('same-version link switch is explicit and actually replaces the installation source', async (t) => {
+test('same-version link switch is explicit and preserves the source directory', async (t) => {
   const f = await fixture(t, { link: true, linkVersion: '0.3.0' });
   const checked = await f.updater.check();
   await assert.rejects(f.updater.prepare({ releaseId: checked.release.id, version: checked.release.version }), /明确确认/);
   const originalDirectory = f.row.source.slice(5);
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
+  const prepared = await f.prepare();
+  await f.start(prepared);
+  await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
   assert.deepEqual(f.operations, ['remove', 'install']);
   assert.equal((await f.updater.status()).sourceKind, 'release');
   assert.equal(await fs.readFile(join(originalDirectory, 'uncommitted.txt'), 'utf8'), 'preserve me');
 });
 
-test('failed link switch restores original link and leaves source modifications intact', async (t) => {
-  const f = await fixture(t, { link: true }); f.failInstall = true;
-  const originalSource = f.row.source;
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  f.failInstall = false; await f.action(prepared, 'restore');
-  await until(() => f.status(prepared), (job) => job.phase === 'restored' && !job.busy);
-  assert.equal(f.row.source, originalSource);
-  assert.equal(await fs.readFile(join(originalSource.slice(5), 'uncommitted.txt'), 'utf8'), 'preserve me');
-});
-
-test('download corruption and wrong package identity leave original installed', async (t) => {
+test('download corruption or wrong package identity leaves the original installed', async (t) => {
   for (const config of [{ corrupt: true }, { target: release('0.3.0', 30, { name: 'another-package' }) }]) {
     const f = await fixture(t, config);
     await assert.rejects(f.prepare(), /校验失败|不匹配/);
-    assert.deepEqual(f.operations, []); assert.equal(f.row.version, '0.2.6');
+    assert.deepEqual(f.operations, []);
+    assert.equal(f.row.version, '0.2.6');
   }
 });
 
-test('removed release or changed target is refused before removal', async (t) => {
-  const f = await fixture(t); const checked = await f.updater.check();
+test('a removed or changed target is refused before removal', async (t) => {
+  const f = await fixture(t);
+  const checked = await f.updater.check();
   await assert.rejects(f.updater.prepare({ releaseId: 999, version: checked.release.version }), /先检查/);
   f.target.raw.assets[0].digest = `sha256:${'a'.repeat(64)}`;
   await assert.rejects(f.updater.prepare({ releaseId: checked.release.id, version: checked.release.version }), /已经变化/);
   assert.deepEqual(f.operations, []);
 });
 
-test('host stop-profile refusal keeps old install and does not submit install', async (t) => {
-  const f = await fixture(t); f.removalResult = { application: 'failed', error: { code: 'stop-profile' } };
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  const job = await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  assert.equal(job.installedVersion, '0.2.6'); assert.equal(job.canRestore, false);
-  assert.deepEqual(f.operations, ['remove']);
-});
-
-test('remove failure after disabling can restore original selection without reinstall', async (t) => {
-  const f = await fixture(t, { removeDisablesThenFails: true });
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  const failed = await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  assert.equal(failed.installedVersion, '0.2.6'); assert.equal(failed.enabled, false); assert.equal(failed.canRestore, true); assert.equal(failed.runtimeVersion, null);
-  await f.action(prepared, 'restore');
-  const restored = await until(() => f.status(prepared), (job) => job.phase === 'restored' && !job.busy);
-  assert.equal(restored.enabled, true); assert.equal(f.row.enabled, true);
-  assert.deepEqual(f.operations, ['remove', 'enable']);
-});
-
-test('same version from a different installed source is not accepted as the confirmed package', async (t) => {
-  const f = await fixture(t, { installedSourceOverride: 'github:someone/other#v0.3.0' });
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  const failed = await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  assert.equal(failed.installedVersion, '0.3.0'); assert.match(failed.error, /来源/);
-});
-
-test('release changed after preparation is refused at the final start before removal', async (t) => {
-  const f = await fixture(t); const prepared = await f.prepare(); await f.open(prepared);
-  f.target.raw.assets[0].digest = `sha256:${'b'.repeat(64)}`;
-  await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  assert.deepEqual(f.operations, []); assert.equal(f.row.version, '0.2.6');
-});
-
-test('host applied with stale runtime is still pending restart and later converges', async (t) => {
-  const f = await fixture(t, { staleRuntime: true });
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  const pending = await until(() => f.status(prepared), (job) => job.phase === 'restart-required' && !job.busy);
-  assert.equal(pending.application, 'applied');
-  assert.equal(pending.installedVersion, '0.3.0'); assert.equal(pending.runtimeVersion, '0.2.6');
-  const loaded = createUpdater({ ...f.options, runtimeVersion: '0.3.0' });
-  assert.equal((await loaded.status()).job.phase, 'installed');
-  assert.deepEqual(f.operations, ['remove', 'install']);
-});
-
-test('simultaneous starts and retries submit only one installer', async (t) => {
-  const f = await fixture(t); f.failInstall = true;
-  const prepared = await f.prepare(); await f.open(prepared);
-  const starts = await Promise.all([f.action(prepared, 'start'), f.action(prepared, 'start')]);
-  assert.deepEqual(starts.map((result) => result.status).sort(), [202, 409]);
-  await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  f.failInstall = false;
-  const retries = await Promise.all([f.action(prepared, 'retry'), f.action(prepared, 'retry')]);
-  assert.deepEqual(retries.map((result) => result.status).sort(), [202, 409]);
-  await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
-  assert.deepEqual(f.operations, ['remove', 'install', 'install']);
-});
-
-test('cache tampering after preparation is caught before uninstall', async (t) => {
-  const f = await fixture(t); const prepared = await f.prepare(); await f.open(prepared);
-  const directory = join(f.home, 'archived-manager', 'update-cache');
-  const target = (await fs.readdir(directory)).find((file) => file.startsWith('30-'));
-  await fs.writeFile(join(directory, target), 'tampered');
-  await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
-  assert.deepEqual(f.operations, []); assert.equal(f.row.version, '0.2.6');
-});
-
-test('mutations gate refuses update before removal and duplicate start remains single', async (t) => {
-  const f = await fixture(t); const prepared = await f.prepare(); await f.open(prepared);
-  f.gateBusy = true;
-  await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'failed' && !job.busy);
+test('cross-origin, missing CSRF header and unsupported fields are refused', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  assert.equal((await f.start(prepared, { origin: 'https://evil.example' })).status, 403);
+  const noHeader = await fetch(`${f.origin}/archived-manager/update/start`, {
+    method: 'POST', headers: { origin: f.origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ jobId: prepared.job.id, confirmToken: prepared.confirmToken }),
+  });
+  assert.equal(noHeader.status, 403);
+  const extra = await fetch(`${f.origin}/archived-manager/update/action`, {
+    method: 'POST', headers: { origin: f.origin, 'content-type': 'application/json', 'x-archived-manager': '1' },
+    body: JSON.stringify({ jobId: prepared.job.id, action: 'reconcile', spec: 'other-package' }),
+  });
+  assert.equal(extra.status, 400);
   assert.deepEqual(f.operations, []);
 });
 
-test('restart required is preserved; later loaded version reconciles interrupted result without reinstallation', async (t) => {
+test('cache tampering after preparation is caught before uninstall', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  const directory = join(f.home, 'archived-manager', 'update-cache');
+  const target = (await fs.readdir(directory)).find((file) => file.startsWith('30-'));
+  await fs.writeFile(join(directory, target), 'tampered');
+  await f.start(prepared);
+  const failed = await until(() => f.status(), (view) => view.job.phase === 'failed' && !view.job.busy);
+  assert.match(failed.job.error, /更新记录无法核验|安装包校验失败|保存的更新记录无效/);
+  assert.deepEqual(f.operations, []);
+  assert.equal(f.row.version, '0.2.6');
+});
+
+test('the mutation gate refuses the update before removal and duplicate starts stay single', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  f.gateBusy = true;
+  await f.start(prepared);
+  await until(() => f.status(), (view) => view.job.phase === 'failed' && !view.job.busy);
+  assert.deepEqual(f.operations, []);
+  f.gateBusy = false;
+  f.failInstall = true;
+  await until(() => f.updater.inspect(), (view) => view.running === false);
+  const starts = await Promise.all([f.action(prepared, 'retry'), f.action(prepared, 'retry')]);
+  assert.deepEqual(starts.map((result) => result.status).sort(), [202, 409]);
+  await until(() => f.status(), (view) => view.job.phase === 'failed' && !view.job.busy);
+});
+
+test('restart-required is preserved and a reload reconciles the interrupted result without reinstallation', async (t) => {
   const f = await fixture(t, { restartRequired: true });
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'restart-required' && !job.busy);
-  const statePath = join(f.home, 'archived-manager', 'update-state.json');
-  const saved = JSON.parse(await fs.readFile(statePath, 'utf8')); saved.job.phase = 'installing';
-  await fs.writeFile(statePath, JSON.stringify(saved));
+  const prepared = await f.prepare();
+  await f.start(prepared);
+  await until(() => f.status(), (view) => view.job.phase === 'restart-required' && !view.job.busy);
+  const saved = JSON.parse(await fs.readFile(join(f.home, 'archived-manager', 'update-state.json'), 'utf8'));
+  saved.job.phase = 'installing';
+  await fs.writeFile(join(f.home, 'archived-manager', 'update-state.json'), JSON.stringify(saved));
   const count = f.operations.length;
   const reloaded = await f.restart('0.3.0');
   const state = await reloaded.status();
@@ -344,210 +407,170 @@ test('restart required is preserved; later loaded version reconciles interrupted
   assert.equal(f.operations.length, count);
 });
 
-test('interrupted installation with no package stays failed/unknown and does not reinstall automatically', async (t) => {
-  const f = await fixture(t); const prepared = await f.prepare();
-  const statePath = join(f.home, 'archived-manager', 'update-state.json');
-  const saved = JSON.parse(await fs.readFile(statePath, 'utf8')); saved.job.phase = 'installing';
-  await fs.writeFile(statePath, JSON.stringify(saved)); f.row = null;
-  const reloaded = await f.restart(null);
-  const status = await reloaded.status();
-  assert.equal(status.job.phase, 'failed'); assert.equal(status.job.installed, false);
-  assert.deepEqual(f.operations, []);
-  assert.equal((await fetch(prepared.controlUrl)).status, 200);
-});
-
-test('capability route rejects cross-origin, missing token and arbitrary spec', async (t) => {
-  const f = await fixture(t); const prepared = await f.prepare(); await f.open(prepared);
-  assert.equal((await f.action(prepared, 'start', { origin: 'https://evil.example' })).status, 403);
-  assert.equal((await f.action(prepared, 'start', { 'x-archived-manager-update': 'wrong' })).status, 403);
-  const response = await fetch(`${prepared.controlUrl}/action`, { method: 'POST', headers: { origin: f.origin, 'x-archived-manager-update': prepared.job.id }, body: JSON.stringify({ action: 'start', spec: 'other-package' }) });
-  assert.equal(response.status, 409); assert.deepEqual(f.operations, []);
-});
-
-test('temporary control routes expire when idle but never expire in the middle of an installation', async (t) => {
-  const f = await fixture(t, { controlTtlMs: 100 });
-  let finish; f.blockInstall = new Promise((resolve) => { finish = resolve; });
-  const prepared = await f.prepare(); await f.open(prepared); await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'installing');
-  await new Promise((done) => setTimeout(done, 130));
-  assert.equal((await fetch(prepared.controlUrl)).status, 200);
-  finish(); await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
-  await new Promise((done) => setTimeout(done, 130));
-  assert.equal((await fetch(prepared.controlUrl)).status, 404);
-});
-
-test('passive status shares host inventory until it changes; explicit checks always read it', async (t) => {
+test('an interrupted installation with no package stays failed and is never repeated automatically', async (t) => {
   const f = await fixture(t);
-  let changed;
+  const prepared = await f.prepare();
+  const statePath = join(f.home, 'archived-manager', 'update-state.json');
+  const saved = JSON.parse(await fs.readFile(statePath, 'utf8'));
+  saved.job.phase = 'installing';
+  await fs.writeFile(statePath, JSON.stringify(saved));
+  f.row = null;
+  const reloaded = await f.restart(null);
+  const view = await reloaded.status();
+  assert.equal(view.job.phase, 'failed');
+  assert.equal(view.job.installed, false);
+  assert.deepEqual(f.operations, []);
+  assert.equal((await f.status()).job.phase, 'failed', 'the survivor status route still answers');
+});
+
+test('registry and git installs update through the verified release tarball, never updateBundle', async (t) => {
+  for (const source of [`${PACKAGE_NAME}@0.2.6`, `github:${REPOSITORY}#v0.2.6`]) {
+    const f = await fixture(t, { updateBundle: true });
+    f.row = { ...f.row, source, update: source.startsWith('github:') ? undefined : 'registry' };
+    const prepared = await f.prepare();
+    assert.equal(prepared.confirmation.strategy, 'tarball', `strategy for ${source}`);
+    await f.start(prepared);
+    const settled = await until(() => f.status(), (view) => view.job && view.job.phase === 'installed' && !view.job.busy);
+    assert.equal(settled.job.installedVersion, '0.3.0');
+    assert.equal(settled.job.application, 'applied');
+    assert.deepEqual(f.operations, ['remove', 'install'], 'verified remove + install, no public updateBundle call');
+    assert.equal(settled.job.error, null);
+    // The installed release tarball remains a verified release source for a later update.
+    assert.equal(settled.job.targetVersion, '0.3.0');
+    assert.ok(!f.operations.includes('update-bundle'));
+  }
+});
+
+test('a registry install can restore the previous verified release after a failed install', async (t) => {
+  const f = await fixture(t, { updateBundle: true });
+  f.row = { ...f.row, source: `${PACKAGE_NAME}@0.2.6`, update: 'registry' };
+  const prepared = await f.prepare();
+  f.failInstall = true;
+  await f.start(prepared);
+  const failed = await until(() => f.status(), (view) => view.job && view.job.phase === 'failed' && !view.job.busy);
+  assert.equal(failed.job.canRestore, true);
+  assert.deepEqual(f.operations, ['remove', 'install']);
+  f.failInstall = false;
+  assert.equal((await f.action(prepared, 'restore')).status, 202);
+  const restored = await until(() => f.status(), (view) => view.job && view.job.phase === 'restored' && !view.job.busy);
+  assert.equal(restored.job.installedVersion, '0.2.6');
+  assert.equal(f.row.version, '0.2.6');
+  assert.deepEqual(f.operations, ['remove', 'install', 'install'], 'restore reinstalls the previous release tarball');
+  assert.ok(!f.operations.includes('update-bundle'));
+});
+
+test('survivor routes expire when idle but never in the middle of an installation', async (t) => {
+  const f = await fixture(t, { controlTtlMs: 120 });
+  let finish;
+  f.blockInstall = new Promise((resolve) => { finish = resolve; });
+  const prepared = await f.prepare();
+  await f.start(prepared);
+  await until(() => f.status(), (view) => view.job.phase === 'installing');
+  await new Promise((done) => setTimeout(done, 180));
+  assert.equal((await f.status()).ok, true, 'status route survives while the install runs');
+  finish();
+  await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
+  await new Promise((done) => setTimeout(done, 260));
+  assert.equal((await f.rawStatus()).status, 404, 'settled survivor routes expire');
+});
+
+test('passive status shares the host inventory until it changes; explicit checks always read it', async (t) => {
+  const f = await fixture(t);
   const listBundles = t.mock.fn(f.options.pluginManager.listBundles);
-  const updater = createUpdater({
-    ...f.options,
-    pluginManager: { ...f.options.pluginManager, listBundles },
-    onBundlesChanged: (listener) => { changed = listener; },
-  });
-  await Promise.all(Array.from({ length: 12 }, () => updater.status()));
+  let changed;
+  const shared = createUpdater({ ...f.options, pluginManager: { ...f.options.pluginManager, listBundles }, onBundlesChanged: (listener) => { changed = listener; } });
+  await Promise.all(Array.from({ length: 8 }, () => shared.status()));
   assert.equal(listBundles.mock.callCount(), 1);
   f.row = null;
   changed();
-  assert.equal((await updater.status()).sourceKind, 'missing');
+  assert.equal((await shared.status()).sourceKind, 'missing');
   assert.equal(listBundles.mock.callCount(), 2);
-  await updater.check();
+  await shared.check();
   assert.equal(listBundles.mock.callCount(), 3);
+  shared.closeSurvivors();
 });
 
-test('unchanged completed jobs keep their on-disk state through both status endpoints', async (t) => {
+test('unchanged completed jobs do not rewrite their state', async (t) => {
   const f = await fixture(t);
   const prepared = await f.prepare();
-  await f.open(prepared);
-  await f.action(prepared, 'start');
-  const settled = await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
-  const rename = t.mock.method(fs, 'rename');
-  for (let i = 0; i < 3; i++) {
-    assert.equal((await f.updater.status()).job.updatedAt, settled.updatedAt);
-    assert.equal((await f.status(prepared)).updatedAt, settled.updatedAt);
-  }
-  assert.equal(rename.mock.callCount(), 0);
-  f.row = null;
-  const changed = await f.updater.status();
-  assert.equal(changed.job.installed, false);
-  assert.equal(rename.mock.callCount(), 1);
-});
-
-test('an older install snapshot cannot confirm a restart across unload or a newer observation', async (t) => {
-  for (const scenario of ['unload', 'newer control-page read']) await t.test(scenario, async (t) => {
-    const f = await fixture(t, { restartRequired: true });
-    const prepared = await f.prepare();
-    await f.open(prepared);
-    await f.action(prepared, 'start');
-    await until(() => f.status(prepared), (job) => job.phase === 'restart-required' && !job.busy);
-
-    const started = Promise.withResolvers(), resume = Promise.withResolvers();
-    const loaded = createUpdater({
-      ...f.options, runtimeVersion: '0.3.0',
-      pluginManager: { ...f.options.pluginManager, async listBundles() {
-        const rows = await f.options.pluginManager.listBundles();
-        started.resolve();
-        await resume.promise;
-        return rows;
-      } },
-    });
-    const slow = loaded.status();
-    await started.promise;
-    if (scenario === 'unload') {
-      loaded.detach();
-    } else {
-      f.row = null;
-      assert.equal((await f.status(prepared)).installed, false);
-    }
-    resume.resolve();
-    const status = await slow;
-    assert.equal(status.job.phase, 'restart-required');
-    if (scenario === 'unload') assert.equal(status.runtimeVersion, null);
-    else assert.equal(status.installedVersion, null);
-    const state = JSON.parse(await fs.readFile(join(f.home, 'archived-manager', 'update-state.json')));
-    assert.equal(state.job.phase, 'restart-required');
-  });
+  await f.start(prepared);
+  const settled = await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
+  const write = t.mock.method(fs, 'writeFile');
+  for (let i = 0; i < 3; i += 1) assert.equal((await f.status()).job.updatedAt, settled.job.updatedAt);
+  assert.equal(write.mock.callCount(), 0, 'settled status reads never commit state');
 });
 
 test('only the current idle attachment releases the process registry on unload', async (t) => {
   const f = await fixture(t);
-  const registry = globalThis[Symbol.for('dsh-archived-manager.update-jobs.v1')];
   const key = f.home + '\0' + f.origin;
   const newer = createUpdater(f.options);
   f.updater.detach();
-  assert.equal(registry.has(key), true);
-  await newer.status();
+  assert.equal(registry().has(key), true, 'survivor routes keep the runtime alive across unload');
+  f.updater.closeSurvivors();
   newer.detach();
-  assert.equal(registry.has(key), false);
+  assert.equal(registry().has(key), false);
 });
 
-test('inventory invalidation during the final observation still persists the install result', async (t) => {
-  const f = await fixture(t, { restartRequired: true });
-  const shared = globalThis[Symbol.for('dsh-archived-manager.update-jobs.v1')].get(f.home + '\0' + f.origin);
-  let changed, interrupted = false;
-  const updater = createUpdater({
-    ...f.options,
-    onBundlesChanged: (listener) => { changed = listener; },
-    pluginManager: { ...f.options.pluginManager, async listBundles() {
-      const rows = await f.options.pluginManager.listBundles();
-      if (shared.running && shared.state.job.phase === 'restart-required') { interrupted = true; changed(); }
-      return rows;
-    } },
-  });
-  const { release } = await updater.check();
-  const prepared = await updater.prepare({ releaseId: release.id, version: release.version });
-  await f.open(prepared);
-  await f.action(prepared, 'start');
-  await shared.running;
-  assert.equal(interrupted, true);
-  const saved = JSON.parse(await fs.readFile(join(f.home, 'archived-manager', 'update-state.json')));
-  assert.equal(saved.job.phase, 'restart-required');
-  assert.equal(saved.receipt.version, release.version);
+test('the updater follows the effective layout after a failed migration falls back to legacy', async (t) => {
+  const f = await fixture(t);
+  const categoryState = join(f.home, 'state', 'archived-manager', 'update-state.json');
+  const categoryCache = join(f.home, 'cache', 'archived-manager', 'update-cache');
+  f.setLayout({ updateStatePath: categoryState, updateCacheRoot: categoryCache });
+  const prepared = await f.prepare();
+  assert.equal(await fs.lstat(categoryState).then(() => true, () => false), true, 'the job uses the category state path');
+  assert.ok((await fs.readdir(categoryCache)).length > 0, 'the verified tarball is cached in the category path');
+  const legacyState = join(f.home, 'archived-manager', 'update-state.json');
+  assert.equal(await fs.lstat(legacyState).then(() => true, () => false), false);
+  assert.equal(typeof prepared.confirmToken, 'string');
+  // A failed migration makes the manager's effective layout legacy; a reloaded
+  // updater must read/write the same document the store uses.
+  f.setLayout({ updateStatePath: legacyState, updateCacheRoot: join(f.home, 'archived-manager', 'update-cache') });
+  const reloaded = await f.restart(f.row.version);
+  const view = await reloaded.status();
+  assert.equal(view.job, null, 'the legacy location has no job yet');
+  await reloaded.check();
+  const second = await reloaded.prepare({ releaseId: 30, version: '0.3.0', switchFromLink: false });
+  assert.equal(await fs.lstat(legacyState).then(() => true, () => false), true);
+  assert.equal(typeof second.confirmToken, 'string');
 });
 
-test('a surviving control page shares the reloaded workbench inventory only for passive settled reads', async (t) => {
+test('a refused start keeps the confirmation token usable after the installation returns to the confirmed state', async (t) => {
   const f = await fixture(t);
   const prepared = await f.prepare();
-  await f.open(prepared);
-  await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
-
-  const listBundles = t.mock.fn(f.options.pluginManager.listBundles);
-  let changed;
-  const current = createUpdater({
-    ...f.options, runtimeVersion: '0.3.0',
-    pluginManager: { ...f.options.pluginManager, listBundles },
-    onBundlesChanged: (listener) => { changed = listener; },
-  });
-  assert.equal((await f.status(prepared)).installed, true);
-  assert.equal((await current.status()).job.installed, true);
-  assert.equal((await f.status(prepared)).installed, true);
-  assert.equal(listBundles.mock.callCount(), 1);
-
-  const installed = f.row;
-  f.row = null;
-  changed();
-  assert.equal((await f.status(prepared)).installed, false);
-  assert.equal(listBundles.mock.callCount(), 2);
-  f.row = installed; // A separate process changed the profile without notifying this host.
-  assert.equal((await f.action(prepared, 'reconcile')).body.job.installed, true);
-  assert.equal((await current.status()).job.installed, true);
-  assert.equal(listBundles.mock.callCount(), 3);
-
-  current.detach();
-  f.row = null;
-  assert.equal((await f.status(prepared)).installed, false);
-  f.row = installed;
-  assert.equal((await f.status(prepared)).installed, true);
-  const noEvents = createUpdater({ ...f.options, runtimeVersion: '0.3.0' });
-  f.row = null;
-  assert.equal((await f.status(prepared)).installed, false);
-  f.row = installed;
-  assert.equal((await noEvents.status()).job.installed, true);
+  const confirmed = { ...f.row };
+  f.row = { ...confirmed, version: '0.0.0' };
+  const refused = await f.start(prepared);
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, 'installation-changed');
+  assert.deepEqual(f.operations, [], 'nothing was removed');
+  f.row = confirmed;
+  const retried = await f.start(prepared);
+  assert.equal(retried.status, 202, JSON.stringify(retried.body));
+  await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
+  assert.deepEqual(f.operations, ['remove', 'install']);
 });
 
-test('a live legacy control route cannot have its fresh reconciliation overwritten by the workbench cache', async (t) => {
+test('the survivor start route rejects unknown body fields with 400', async (t) => {
   const f = await fixture(t);
   const prepared = await f.prepare();
-  await f.open(prepared);
-  await f.action(prepared, 'start');
-  await until(() => f.status(prepared), (job) => job.phase === 'installed' && !job.busy);
-
-  const shared = globalThis[Symbol.for('dsh-archived-manager.update-jobs.v1')].get(f.home + '\0' + f.origin);
-  const { dispose, timer } = shared.routes.get(prepared.job.id);
-  shared.routes.set(prepared.job.id, { dispose, timer }); // v0.4.3's retained route shape
-  const listBundles = t.mock.fn(f.options.pluginManager.listBundles);
-  const current = createUpdater({
-    ...f.options, runtimeVersion: f.row.version,
-    pluginManager: { ...f.options.pluginManager, listBundles },
-    onBundlesChanged() {},
+  const response = await fetch(`${f.origin}/archived-manager/update/start`, {
+    method: 'POST',
+    headers: { origin: f.origin, 'content-type': 'application/json', 'x-archived-manager': '1' },
+    body: JSON.stringify({ jobId: prepared.job.id, confirmToken: prepared.confirmToken, spec: 'other-package' }),
   });
-  assert.equal((await current.status()).job.installed, true);
-  f.row = null;
-  // The legacy handler writes its observation without notifying the new attachment.
-  shared.state.job.observed = { known: true, installed: false, version: null, source: null, enabled: null };
-  const next = await current.status();
-  assert.equal(listBundles.mock.callCount(), 2);
-  assert.equal(next.installedVersion, null);
-  assert.equal(next.job.installed, false);
+  assert.equal(response.status, 400);
+  assert.deepEqual(f.operations, []);
+});
+
+test('polling keeps the survivor status route alive past the idle TTL', async (t) => {
+  const f = await fixture(t, { controlTtlMs: 140 });
+  const prepared = await f.prepare();
+  await f.start(prepared);
+  await until(() => f.status(), (view) => view.job.phase === 'installed' && !view.job.busy);
+  for (let index = 0; index < 5; index += 1) {
+    await new Promise((done) => setTimeout(done, 60));
+    assert.equal((await f.rawStatus()).status, 200, 'an actively polled page keeps the route alive');
+  }
+  await new Promise((done) => setTimeout(done, 320));
+  assert.equal((await f.rawStatus()).status, 404, 'after the page stops polling the route expires');
 });

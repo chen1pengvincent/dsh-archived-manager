@@ -47,7 +47,11 @@ async function fixture(t, ids = [A], events = [], overrides = {}) {
     sessionPersistence: { list: async () => ids.map((id) => ({ header: { id, cwd: workspace } })) },
     agents: { get: () => state.running ? { status: 'running' } : undefined },
     fs: { processPathFromHostPath: (path) => path, resolve: async (path) => resolve(path), processPath: (path) => path },
-    sessionController: { workspaceDesktop: () => ({ available: true }), async openWorkspacePath(options, signal) { assert.ok(signal instanceof AbortSignal, 'host desktop API requires a caller signal'); opens.push(options); } },
+    desktopFiles: {
+      canOpen: () => true,
+      hostDesktop: () => ({ name: 'fixture', available: true, fileManager: 'finder' }),
+      async open(options, signal) { assert.ok(signal instanceof AbortSignal, 'desktopFiles.open requires a caller signal'); opens.push(options); return { opened: true }; },
+    },
     ...overrides,
   };
   const manager = createManager({ get: (name) => services[name] }, { lockFile: async () => {} });
@@ -122,6 +126,45 @@ test('file details index only the newest generation while validating older logs'
   assert.deepEqual(current.recordedFiles.map(({ path }) => path), ['/fixture/current.txt']);
   await fs.appendFile(oldPath, 'incomplete row');
   await assert.rejects(details, { code: 'protected-content' });
+});
+
+test('apply_patch diffs are recorded alongside write/edit paths, deduped and error results ignored', async (t) => {
+  const rows = [
+    event('tool/call', { turn: 1, callId: 'c1', name: 'apply_patch', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c1' }, isError: false },
+      meta: { stopped: false, diffs: [{ path: '/fixture/created.ts' }, { path: '/fixture/updated.ts' }] },
+    }, { surfaceOp: 'append' }),
+    // A stopped patch lists only completed/failed operations whose target is known.
+    event('tool/call', { turn: 1, callId: 'c2', name: 'apply_patch', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c2' }, isError: false },
+      meta: { stopped: true, diffs: [{ path: '/fixture/created.ts' }] },
+    }, { surfaceOp: 'append' }),
+    event('tool/call', { turn: 1, callId: 'c3', name: 'write', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c3' }, isError: false },
+      meta: { path: '/fixture/written.ts' },
+    }, { surfaceOp: 'append' }),
+    event('tool/call', { turn: 1, callId: 'c4', name: 'apply_patch', args: {} }),
+    event('tool/result', {
+      turn: 1,
+      message: { source: { callId: 'c4' }, isError: true },
+      meta: { stopped: false, diffs: [{ path: '/fixture/failed.ts' }] },
+    }, { surfaceOp: 'append' }),
+  ];
+  const f = await fixture(t, [A], rows);
+  const [summary] = (await inspectSession(f.home, f.dir(), A, { includeRecordedFiles: true })).logs;
+  const byPath = new Map(summary.recordedFiles.map((file) => [file.path, file]));
+  assert.deepEqual([...byPath.keys()].sort(), ['/fixture/created.ts', '/fixture/updated.ts', '/fixture/written.ts']);
+  assert.deepEqual(byPath.get('/fixture/created.ts').sources, ['apply_patch']);
+  assert.deepEqual(byPath.get('/fixture/written.ts').sources, ['write']);
+  assert.equal(byPath.has('/fixture/failed.ts'), false);
+  const page = await f.manager.files({ id: A });
+  assert.deepEqual(page.files.map((file) => file.path).sort(), [...byPath.keys()].sort());
 });
 
 test('a single compressed frame containing header and events is preserved by cleanup', async (t) => {
@@ -315,6 +358,24 @@ test('open-folder revalidates recorded identity; only files are revealed and onl
   await fs.rmdir(f.workspace);
   assert.equal((await f.manager.files({ id: A })).files[0].canOpen, false);
   await assert.rejects(() => f.manager.openFolder({ id: A, path: file }));
+  assert.equal(f.opens.length, 0);
+});
+
+test('desktopFiles unavailable or denied paths keep status copy and refuse to open', async (t) => {
+  const f = await fixture(t);
+  const file = join(f.workspace, 'denied.txt'); await fs.writeFile(file, 'data');
+  const header = { type: 'session', version: 4, id: A, createdAt: 1, isSeeded: false, delegationDepth: 0, cwd: f.workspace };
+  const presented = { seq: 0, time: 1, type: 'deliverables/presented', data: { files: [{ path: file }] } };
+  await fs.writeFile(join(f.dir(), 'session.v4.jsonl.zstd'), Buffer.concat([zstdCompressSync(JSON.stringify(header) + '\n'), zstdCompressSync(JSON.stringify(presented) + '\n')]));
+  f.services.desktopFiles.canOpen = () => false;
+  let report = await f.manager.files({ id: A });
+  assert.equal(report.files[0].status, 'desktop-unavailable');
+  assert.equal(report.files[0].canOpen, false);
+  await assert.rejects(() => f.manager.openFolder({ id: A, path: file }), { code: 'desktop-unavailable' });
+  // A caller-side native refusal surfaces as the route error, never as success.
+  f.services.desktopFiles.canOpen = () => true;
+  f.services.desktopFiles.open = async () => { throw Object.assign(new Error('denied by desktop'), { code: 'gateway/denied' }); };
+  await assert.rejects(() => f.manager.openFolder({ id: A, path: file }), /denied by desktop/);
   assert.equal(f.opens.length, 0);
 });
 

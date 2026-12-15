@@ -10,12 +10,17 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	var useEffect = React.useEffect;
 
 	var API = "/archived-manager";
-	var CLIENT_VERSION = "0.4.4";
+	var CLIENT_VERSION = "0.5.0";
 	var MAX_BATCH = 200;
 	var GUIDE_CODES = ["restart-required", "running", "occupied", "occupancy-unavailable"];
 	var LANG = typeof navigator !== "undefined" && navigator.language ? String(navigator.language).toLowerCase() : "";
 	var ZH = LANG.indexOf("zh") === 0;
 
+	/* ======================================================================
+	 * 1. i18n — dictionaries and translation helpers. Visible copy never
+	 *    bypasses the locale service; the DSH standard `t` prop overrides the
+	 *    module fallback when the slot provides it.
+	 * ==================================================================== */
 	var STR_ZH = {
 		section: "会话管理",
 		title: "会话管理",
@@ -112,7 +117,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		errExists: "原目录已存在，无法恢复",
 		errConfirm: "缺少确认",
 		errStorage: "文件操作失败",
-		errSchedule: "提醒停止失败",
 		errGeneric: "操作失败",
 		clearSelection: "取消选择",
 		details: "详情",
@@ -168,9 +172,41 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		releaseNotes: "更新说明",
 		checkedAt: "核对时间",
 		updateFailed: "无法检查更新：{message}",
-		updateContinue: "查看更新进度或恢复安装",
-		updatePreparing: "正在准备独立更新页面…",
-		updateHandoff: "在独立更新页确认目标版本并查看安装结果。",
+		updatePreparing: "正在准备更新…",
+		updateConfirmTitle: "确认在线更新",
+		updateConfirmTarget: "当前 v{current} → 目标 v{target}",
+		updateConfirmBody: "更新过程中请保持 DSH 运行。关闭本页不会取消已经开始的安装。",
+		updateConfirmKeep: "会话、隔离区和保留设置不变。",
+		updateConfirmLink: "这次会切换为稳定发布版；原源码目录和其中的改动会保留。",
+		updateConfirmStart: "开始更新",
+		updateConfirmCancel: "取消",
+		updateConfirmResume: "更新已准备好；请回到版本面板重新检查并准备后再开始。",
+		updateProgressTitle: "在线更新",
+		updateReconnecting: "正在重新连接 DSH…",
+		updateRetry: "重试目标版本",
+		updateRestore: "恢复 v{version}",
+		updateRestoreLink: "恢复原源码链接",
+		updateReconcile: "重新核对",
+		updateClose: "关闭",
+		updateObserved: "目前已安装 v{version}",
+		updateObservedMissing: "目前插件未安装",
+		updateObservedUnknown: "目前安装状态尚未确认",
+		updateRecoverySummary: "安装失败或 DSH 中途退出时如何恢复",
+		updateRecoveryHint: "若 DSH 整体退出，安装任务也会中断。重启后若归档管理入口缺失，请在 DSH 的插件管理器中安装下面的固定地址，再回到归档管理页核对。不要重复卸载其他插件。",
+		updateTargetUrlLabel: "目标稳定版",
+		updateRecoveryUrlLabel: "原稳定版",
+		updateRecoveryUrlLabelLink: "原源码链接",
+		updateRecoveryPinned: "这些地址已在更新前固定；恢复源码链接不会改写源码目录。",
+		updatePhasePrepared: "准备就绪",
+		updatePhaseRemoving: "正在卸载原版本",
+		updatePhaseInstalling: "正在安装目标版本",
+		updatePhaseRestoring: "正在恢复原来的安装",
+		updatePhaseVerifying: "正在核对安装",
+		updatePhaseInstalled: "已安装目标版本",
+		updatePhaseRestored: "已恢复原来的安装",
+		updatePhaseRestartRequired: "已安装，等待重启生效",
+		updatePhaseFailed: "更新未完成",
+		updatePhaseUnknown: "结果尚未确认",
 		updateBusy: "插件更新中，暂不可修改会话数据",
 		filesFailed: "读取文件位置失败：{message}",
 		noWorkspace: "未记录工作区位置",
@@ -183,6 +219,11 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		sizePartial: "{n} 条日志大小未确认，未计入合计",
 		removedWarningsTitle: "{n} 个无法确认的批次已保留",
 		removedWarningsHint: "已知会话数量不包含这些内容。文件仍保留在原处。",
+		migrationWarningsTitle: "状态目录迁移有 {n} 条提示",
+		migrationWarningsHint: "这些提示来自状态目录迁移或恢复过程；会话与文件仍保留在原位置，详情见系统日志与健康状态。",
+		removedWarningsMixedTitle: "有 {n} 条保留内容需要确认",
+		removedWarningsMixedHint: "其中包含无法确认的隔离批次或状态迁移提示；文件仍保留在原处，已知会话数量不包含这些内容。",
+		stateMigrationLabel: "状态目录迁移",
 		removedUnlistedTitle: "没有可显示的最近删除会话",
 		removedUnlistedHint: "有内容暂时无法核对，请查看批次提示。",
 		knownTabCount: "{label}（已知 {n}）",
@@ -206,11 +247,12 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		guideIntro: "DSH 会在会话被加载后一直持有写入锁，即使当前没有运行回合。停止回合或任务不会释放它，只有完全退出 DSH 进程才会释放。",
 		guideChecking: "正在检测占用…",
 		guideStepTitle: "请按顺序操作",
-		guideStep1: "1. 保存需要保留的内容。彻底删除后，会话日志无法恢复。",
-		guideStep2: "2. 完全退出 DSH：macOS 按 Cmd+Q（或菜单栏、程序坞退出）；Windows 从托盘或任务管理器退出。确认没有 DSH 窗口或后台进程。",
-		guideStep3: "3. 重新打开 DSH，回到「会话管理」。不要先打开要删除的会话。",
-		guideStep4: "4. 点击「重新检测」。若仍显示已加载，先打开另一个会话，再完全退出并重开，避免 DSH 启动时又加载它；锁释放后点「继续删除」，仍会先预览并二次确认。",
-		guideStep5: "5. 若仍提示被其他进程占用，按上方进程名和 PID 退出对应进程；不要手动删除 session.lock，锁由系统释放。",
+		guideStep1: "保存需要保留的内容。彻底删除后，会话日志无法恢复。",
+		guideStep2: "完全退出 DSH：macOS 按 Cmd+Q（或菜单栏、程序坞退出）；Windows 从托盘或任务管理器退出。确认没有 DSH 窗口或后台进程。",
+		guideStep3: "重新打开 DSH，回到「会话管理」。不要先打开要删除的会话。",
+		guideStep4: "点击「重新检测」。若仍显示已加载，先打开另一个会话，再完全退出并重开，避免 DSH 启动时又加载它；锁释放后点「继续删除」，仍会先预览并二次确认。",
+		guideStep5: "若仍提示被其他进程占用，按上方进程名和 PID 退出对应进程；不要手动删除 session.lock，锁由系统释放。",
+		guideLoopback: "说明：本插件只接受本机回环地址的请求。通过远程访问打开 DSH 时，会话管理操作会被拒绝；请在运行 DSH 的本机上操作。",
 		guideClose: "关闭",
 		guideRecheck: "重新检测",
 		guideContinue: "继续删除",
@@ -247,8 +289,37 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		restoreTitle: "恢复 {n} 个会话到侧栏？",
 		restoreBody: "日志会移回原位置。原工作区无法关联时，会在结果中提示。",
 		retentionPreview: "按 {days} 天计算，当前有 {n} 条会话日志可以在保存时清理。",
+		worktreeBadge: "保留 worktree",
+		worktreeRetainedTitle: "此会话保留了 worktree 检出，本插件不会删除它。",
+		worktreePathsLabel: "保留的 worktree 路径",
+		hostDetailOmitted: "宿主返回的详细信息未随当前语言提供，请查看系统日志。",
+		blockedBatchLabel: "隔离批次 {batch}",
+		operationFailed: "操作未执行",
+		pendingUnavailable: "待删记录暂时无法读取，已保留上次显示的内容。",
+		updateConfirmRestart: "安装后可能需要重启 DSH。",
+		errStateChanged: "操作范围或会话内容已变化，请刷新后重新核对",
+		errRepairRequired: "有未完成的操作，请在最近删除中核对并继续",
+		errRepairUnneeded: "此会话无需核对",
+		errRegistryPending: "归档登记尚未处理完成，请稍后重试",
+		errOccupancyUnavailable: "无法确认宿主占用状态，请完全退出 DSH 后重试",
+		errUpdating: "插件更新期间暂不可修改会话数据",
+		errProtected: "检测到受保护内容，已保留未处理",
+		errUnsupportedFormat: "不支持的会话日志格式，已保留未处理",
+		errMigrationRequired: "会话或归档位置已变化，无法自动还原；请在插件管理器处理或清理该记录",
+		errMigrationBusy: "状态目录迁移正在进行，请稍后重试",
+		errConfigReadonly: "当前配置为只读，无法修改",
+		errDesktopUnavailable: "当前主机没有可用的桌面文件管理器",
+		errUnmapped: "路径无法映射到当前主机",
+		errDirectoryMissing: "所在文件夹已不存在",
+		errPermissionDenied: "没有访问此位置的权限",
+		errOrigin: "本插件只接受本机回环地址的请求；请在本机打开 DSH 后操作",
+		errUpdateUnavailable: "当前无法检查或执行更新，请稍后重试",
+		errUpdateBusy: "已有更新正在处理，请等待完成",
+		errUpdateState: "当前更新状态不允许此操作，请重新核对安装状态",
+		errUpdateExpired: "更新确认已过期，请重新准备更新",
 	};
 
+	/* --- English dictionary ------------------------------------------- */
 	var STR_EN = {
 		section: "Session Manager",
 		title: "Session Manager",
@@ -345,7 +416,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		errExists: "The original directory already exists; cannot restore",
 		errConfirm: "Confirmation is missing",
 		errStorage: "The file operation failed",
-		errSchedule: "Failed to stop reminders",
 		errGeneric: "The operation failed",
 		clearSelection: "Clear selection",
 		details: "Details",
@@ -401,9 +471,41 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		releaseNotes: "Release notes",
 		checkedAt: "Checked at",
 		updateFailed: "Could not check for updates: {message}",
-		updateContinue: "View update progress or recover installation",
-		updatePreparing: "Preparing an independent update page…",
-		updateHandoff: "Confirm the target version and review results in the independent update page.",
+		updatePreparing: "Preparing update…",
+		updateConfirmTitle: "Confirm online update",
+		updateConfirmTarget: "Current v{current} → target v{target}",
+		updateConfirmBody: "Keep DSH running during the update. Closing this page does not cancel an installation that already started.",
+		updateConfirmKeep: "Sessions, quarantine and retention settings are unchanged.",
+		updateConfirmLink: "This switches to the stable release; your source directory and its changes are preserved.",
+		updateConfirmStart: "Start update",
+		updateConfirmCancel: "Cancel",
+		updateConfirmResume: "The update is prepared; return to the version panel, check again and prepare it before starting.",
+		updateProgressTitle: "Online update",
+		updateReconnecting: "Reconnecting to DSH…",
+		updateRetry: "Retry target version",
+		updateRestore: "Restore v{version}",
+		updateRestoreLink: "Restore the source link",
+		updateReconcile: "Reconcile",
+		updateClose: "Close",
+		updateObserved: "Currently installed v{version}",
+		updateObservedMissing: "The plugin is not installed",
+		updateObservedUnknown: "Installation state is unconfirmed",
+		updateRecoverySummary: "How to recover if the update fails or DSH exits",
+		updateRecoveryHint: "If DSH itself exits, the installation stops too. After restarting, if the Session Manager entry is missing, install the fixed URL below in DSH's Plugin Manager and then reconcile here. Do not remove other plugins.",
+		updateTargetUrlLabel: "Target stable release",
+		updateRecoveryUrlLabel: "Previous stable release",
+		updateRecoveryUrlLabelLink: "Previous source link",
+		updateRecoveryPinned: "These URLs were fixed before the update; restoring a source link never rewrites the source directory.",
+		updatePhasePrepared: "Ready to start",
+		updatePhaseRemoving: "Removing the previous version",
+		updatePhaseInstalling: "Installing the target version",
+		updatePhaseRestoring: "Restoring the previous installation",
+		updatePhaseVerifying: "Verifying the installation",
+		updatePhaseInstalled: "Target version installed",
+		updatePhaseRestored: "Previous installation restored",
+		updatePhaseRestartRequired: "Installed; waiting for a restart",
+		updatePhaseFailed: "Update did not finish",
+		updatePhaseUnknown: "Result unconfirmed",
 		updateBusy: "Plugin update in progress; session changes are unavailable",
 		filesFailed: "Could not read file locations: {message}",
 		noWorkspace: "No workspace location recorded",
@@ -416,6 +518,11 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		sizePartial: "Log size unconfirmed for {n} entries; excluded from total",
 		removedWarningsTitle: "{n} unverified Recently Deleted batches were kept",
 		removedWarningsHint: "The known session count excludes these contents. Their files remain in place.",
+		migrationWarningsTitle: "State-directory migration has {n} notice(s)",
+		migrationWarningsHint: "These notices come from the state-directory migration or recovery; sessions and files remain in place. See the system log and health data for details.",
+		removedWarningsMixedTitle: "{n} retained item(s) need review",
+		removedWarningsMixedHint: "This includes unverified quarantine batches or state-migration notices; files remain in place and the known session count excludes these contents.",
+		stateMigrationLabel: "State-directory migration",
 		removedUnlistedTitle: "No listable recently deleted sessions",
 		removedUnlistedHint: "No readable Recently Deleted session records are available. Retained contents may remain; see the batch notices.",
 		knownTabCount: "{label} ({n} known)",
@@ -439,11 +546,12 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		guideIntro: "DSH keeps a write lock for as long as it has the session loaded, even when no turn is running. Stopping a turn or task does not release it; only fully quitting the DSH process does.",
 		guideChecking: "Checking the lock…",
 		guideStepTitle: "Do these in order",
-		guideStep1: "1. Save anything you need. Permanently deleting a session log cannot be undone.",
-		guideStep2: "2. Fully quit DSH: on macOS press Cmd+Q (or quit from the menu bar or Dock); on Windows quit from the tray or Task Manager. Make sure no DSH window or background process remains.",
-		guideStep3: "3. Reopen DSH and return to Session Manager. Do not open the session you want to delete.",
-		guideStep4: "4. Click Recheck. If it still says loaded, open a different session, then fully quit and reopen so DSH does not load it at startup. Once the lock is released, click Continue deletion; you will still see a preview and a second confirmation.",
-		guideStep5: "5. If another process still holds the lock, quit the process named above by PID. Do not delete session.lock manually; the OS releases the lock.",
+		guideStep1: "Save anything you need. Permanently deleting a session log cannot be undone.",
+		guideStep2: "Fully quit DSH: on macOS press Cmd+Q (or quit from the menu bar or Dock); on Windows quit from the tray or Task Manager. Make sure no DSH window or background process remains.",
+		guideStep3: "Reopen DSH and return to Session Manager. Do not open the session you want to delete.",
+		guideStep4: "Click Recheck. If it still says loaded, open a different session, then fully quit and reopen so DSH does not load it at startup. Once the lock is released, click Continue deletion; you will still see a preview and a second confirmation.",
+		guideStep5: "If another process still holds the lock, quit the process named above by PID. Do not delete session.lock manually; the OS releases the lock.",
+		guideLoopback: "Note: this plugin only accepts loopback requests. Session-management actions are refused when DSH is opened through remote access; use the machine that runs DSH.",
 		guideClose: "Close",
 		guideRecheck: "Recheck",
 		guideContinue: "Continue deletion",
@@ -480,13 +588,69 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		restoreTitle: "Restore {n} session(s) to the sidebar?",
 		restoreBody: "The logs return to their original locations. The result will show if the original workspace could not be linked.",
 		retentionPreview: "With a {days}-day limit, {n} session log(s) can be removed when you save.",
+		worktreeBadge: "Retained worktree",
+		worktreeRetainedTitle: "This session has a retained Git worktree checkout; this plugin never deletes it.",
+		worktreePathsLabel: "Retained worktree path(s)",
+		hostDetailOmitted: "Detailed host information is not available in this language; see the system log.",
+		blockedBatchLabel: "Quarantine batch {batch}",
+		operationFailed: "The operation was not performed",
+		pendingUnavailable: "Pending records could not be read; the last shown list was kept.",
+		updateConfirmRestart: "DSH may need a restart after the installation.",
+		errStateChanged: "The scope or session contents changed; refresh and review again",
+		errRepairRequired: "An unfinished operation needs review in Recently Deleted",
+		errRepairUnneeded: "Nothing needs to be reconciled for this session",
+		errRegistryPending: "The archive registration has not settled; try again shortly",
+		errOccupancyUnavailable: "Could not confirm host occupancy; fully quit DSH and try again",
+		errUpdating: "Session changes are unavailable while the plugin is updating",
+		errProtected: "Protected content was found and left untouched",
+		errUnsupportedFormat: "Unsupported session log format was left untouched",
+		errMigrationRequired: "The session or archive location changed and cannot be restored automatically; handle it in Plugin Manager or clear the record",
+		errMigrationBusy: "State-directory migration is in progress; try again shortly",
+		errConfigReadonly: "The current configuration is read-only",
+		errDesktopUnavailable: "No desktop file manager is available on this host",
+		errUnmapped: "This path cannot be mapped onto the current host",
+		errDirectoryMissing: "The containing folder no longer exists",
+		errPermissionDenied: "Permission to access this location was denied",
+		errOrigin: "This plugin only accepts loopback requests; open DSH on the host machine",
+		errUpdateUnavailable: "Updates are unavailable right now; try again later",
+		errUpdateBusy: "Another update is already in progress",
+		errUpdateState: "The update state does not allow this action; review the installation state again",
+		errUpdateExpired: "The update confirmation expired; prepare the update again",
 	};
 
 	var STR = ZH ? STR_ZH : STR_EN;
 	var LOCALE_NS = "archivedManager";
 	var translate = null;
-	var localeReady = false;
+	var pluginScope = null;
 
+	/**
+	 * Ask the DSH Client Session list to pull a fresh snapshot after an action
+	 * that changes Session visibility on disk (restore / repair / unarchive).
+	 * The Session service is optional and looked up lazily so this stays
+	 * best-effort and never requires a new inject edge; failures are ignored.
+	 */
+	function refreshHostSessionsList() {
+		try {
+			var scope = pluginScope;
+			if (!scope) return;
+			var sessions;
+			if (typeof scope.get === "function") {
+				try { sessions = scope.get("sessions"); } catch (error) { sessions = undefined; }
+			}
+			if (!sessions) {
+				try { sessions = scope.sessions; } catch (error) { sessions = undefined; }
+			}
+			if (!sessions || typeof sessions.refresh !== "function") return;
+			var pending = sessions.refresh();
+			if (pending && typeof pending.then === "function") pending.then(function () {}, function () {});
+		} catch (error) {
+			/* Session-list refresh is best-effort; the file operation already succeeded. */
+		}
+	}
+
+	/* ======================================================================
+	 * 2. Formatting helpers — sizes, times and relative ages.
+	 * ==================================================================== */
 	function tr(key, vars) {
 		var text;
 		if (translate) {
@@ -499,11 +663,92 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		if (typeof text !== "string" || text === key) text = STR[key] || key;
 		if (vars) {
 			Object.keys(vars).forEach(function (name) {
-				text = text.replace(new RegExp("\\{" + name + "\\}", "g"), String(vars[name]));
+				text = text.replace(new RegExp("\\{" + name + "\\}", "g"), function () { return String(vars[name]); });
 			});
 		}
 		return text;
 	}
+
+	var CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/;
+
+	/**
+	 * The active UI language (not navigator.language): the DSH locale seat
+	 * re-derives `t` on every locale revision, so probing a dictionary string
+	 * keeps formatters and punctuation in step with Settings -> Language.
+	 */
+	function uiIsZh() {
+		try {
+			var title = tr("section");
+			return CJK_RE.test(title) || title === STR_ZH.section;
+		} catch (error) {
+			return ZH;
+		}
+	}
+
+	/**
+	 * Host free-text reasons are Chinese-only today. Keep them verbatim in the
+	 * Chinese UI; in English show a localized notice instead of leaking CJK
+	 * text. Code-mapped errors are localized separately by errorText().
+	 */
+	function hostDetail(text) {
+		if (typeof text !== "string" || text.trim() === "") return "";
+		if (!uiIsZh() && CJK_RE.test(text)) return tr("hostDetailOmitted");
+		return text;
+	}
+
+	/** Retained worktree paths reported by /list, /diagnose and /preview. */
+	function worktreePaths(entry) {
+		var info = entry && entry.worktree;
+		if (!info || typeof info !== "object" || info.retained === false) return [];
+		if (!Array.isArray(info.paths)) return [];
+		return info.paths.filter(function (path) { return typeof path === "string" && path.length > 0; });
+	}
+
+	function updateJobActive(job) {
+		return Boolean(job && (job.busy || ["removing", "installing", "restoring", "verifying"].indexOf(job.phase) !== -1));
+	}
+
+	function updateJobResumable(job) {
+		return Boolean(job && (updateJobActive(job) || job.phase === "unknown"));
+	}
+
+	function labelValue(label, value) {
+		return label + (uiIsZh() ? "：" : ": ") + value;
+	}
+
+	/** Merge one /update/status response into the version-panel snapshot without regressing an accepted job to prepared. */
+	function mergeUpdateSnapshot(current, data) {
+		if (!current) return Object.assign({}, data);
+		var incoming = data;
+		if (current.job && data.job && data.job.id === current.job.id && current.job.phase !== "prepared" && data.job.phase === "prepared") {
+			incoming = Object.assign({}, data, { job: current.job });
+		}
+		if (Object.keys(incoming).every(function (key) {
+			return key === "job" ? JSON.stringify(current.job) === JSON.stringify(incoming.job) : current[key] === incoming[key];
+		})) return current;
+		return Object.assign({}, current, incoming);
+	}
+
+	/** Merge one /update/status response into the open progress card, clearing stale errors as the job advances. */
+	function mergeUpdateConfirmState(current, data) {
+		if (!current || current.step !== "progress") return current;
+		var previousJob = current.job || null;
+		var job = data.job || previousJob;
+		if (previousJob && job && job.id === previousJob.id && previousJob.phase !== "prepared" && job.phase === "prepared") job = previousJob;
+		var next = Object.assign({}, current, { job: job, reconnect: false });
+		var progressed = Boolean(job && (job.busy || (previousJob && previousJob.phase !== job.phase)));
+		if (progressed && next.error) next.error = "";
+		return next;
+	}
+
+	// prepare() returns these fixed warnings (lib/updater/job.js); the client
+	// already renders localized equivalents, so filter them to avoid duplicated
+	// or mixed-language paragraphs.
+	var SERVER_UPDATE_WARNINGS = [
+		"更新过程中请保持 DSH 运行。关闭页面不会取消已经开始的安装。",
+		"这次会切换为稳定发布版；原源码目录和其中的改动会保留。",
+		"安装后可能需要重启 DSH。"
+	];
 
 	function fmtSize(bytes) {
 		var value = Number(bytes) || 0;
@@ -520,7 +765,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	function fmtTime(ms) {
 		if (typeof ms !== "number" || !isFinite(ms)) return "—";
 		try {
-			return new Date(ms).toLocaleString(ZH ? "zh-CN" : "en-US", {
+			return new Date(ms).toLocaleString(uiIsZh() ? "zh-CN" : "en-US", {
 				year: "numeric", month: "2-digit", day: "2-digit",
 				hour: "2-digit", minute: "2-digit"
 			});
@@ -529,6 +774,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		}
 	}
 
+	/* ======================================================================
+	 * 3. Data client — same-origin JSON calls with the plugin CSRF header and
+	 *    normalized {code, message} failures.
+	 * ==================================================================== */
 	function request(path, body) {
 		var options = { headers: { "x-archived-manager": "1" }, credentials: "same-origin" };
 		if (body !== undefined) {
@@ -554,9 +803,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	function fmtAge(ms) {
 		if (typeof ms !== "number" || !isFinite(ms)) return "—";
 		var days = Math.floor((Date.now() - ms) / 86400000);
-		if (days <= 0) return ZH ? "今天" : "today";
-		if (days === 1) return ZH ? "1 天前" : "1 day ago";
-		return ZH ? days + " 天前" : days + " days ago";
+		var zh = uiIsZh();
+		if (days <= 0) return zh ? "今天" : "today";
+		if (days === 1) return zh ? "1 天前" : "1 day ago";
+		return zh ? days + " 天前" : days + " days ago";
 	}
 
 	function timeItem(key, label, tip, value) {
@@ -578,19 +828,122 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			exists: "errExists",
 			confirm: "errConfirm",
 			storage: "errStorage",
-			schedule: "errSchedule",
 			occupied: "errOccupied",
 			"restart-required": "errRestartRequired",
+			"state-changed": "errStateChanged",
+			"repair-required": "errRepairRequired",
+			"repair-unneeded": "errRepairUnneeded",
+			"registry-pending": "errRegistryPending",
+			"occupancy-unavailable": "errOccupancyUnavailable",
+			updating: "errUpdating",
+			"protected-content": "errProtected",
+			"unsupported-format": "errUnsupportedFormat",
+			"migration-required": "errMigrationRequired",
+			"migration-busy": "errMigrationBusy",
+			"config-readonly": "errConfigReadonly",
+			"desktop-unavailable": "errDesktopUnavailable",
+			unmapped: "errUnmapped",
+			"directory-missing": "errDirectoryMissing",
+			"permission-denied": "errPermissionDenied",
+			unreachable: "errPermissionDenied",
+			origin: "errOrigin",
+			unavailable: "errUpdateUnavailable",
+			network: "errUpdateUnavailable",
+			busy: "errUpdateBusy",
+			prepared: "errUpdateState",
+			expired: "errUpdateExpired",
+			page: "errUpdateState",
+			state: "errUpdateState",
+			host: "errUpdateState",
+			unknown: "errUpdateState",
+			overridden: "errUpdateState",
+			version: "errUpdateState",
+			release: "errUpdateState",
+			asset: "errUpdateState",
+			size: "errUpdateState",
+			archive: "errUpdateState",
+			digest: "errUpdateState",
+			"package-mismatch": "errUpdateState",
+			"target-changed": "errUpdateState",
+			"installation-changed": "errUpdateState",
+			"remove-unconfirmed": "errUpdateState",
+			"install-unconfirmed": "errUpdateState",
+			downgrade: "errUpdateState",
+			"same-version": "errUpdateState",
+			source: "errUpdateState",
+			target: "errUpdateState",
+			link: "errUpdateState",
+			"link-confirmation": "errUpdateState",
+			"stop-profile": "errUpdateState",
+			"bundle-in-use": "errUpdateState",
+		};
+		/* Host messages carry the most precise detail (e.g. which file or
+		   activity is protected); prefer them when the active UI is Chinese or
+		   the message itself is not CJK text. origin is always replaced by the
+		   localized loopback guidance. */
+		var preferMessage = {
+			occupied: true,
+			"state-changed": true,
+			"repair-required": true,
+			"repair-unneeded": true,
+			"registry-pending": true,
+			"occupancy-unavailable": true,
+			updating: true,
+			"protected-content": true,
+			"unsupported-format": true,
+			"migration-required": true,
+			"migration-busy": true,
+			"config-readonly": true,
+			"desktop-unavailable": true,
+			unmapped: true,
+			"directory-missing": true,
+			"permission-denied": true,
+			unreachable: true,
+			unavailable: true,
+			network: true,
+			busy: true,
+			prepared: true,
+			expired: true,
+			page: true,
+			state: true,
+			host: true,
+			unknown: true,
+			overridden: true,
+			version: true,
+			release: true,
+			asset: true,
+			size: true,
+			archive: true,
+			digest: true,
+			"package-mismatch": true,
+			"target-changed": true,
+			"installation-changed": true,
+			"remove-unconfirmed": true,
+			"install-unconfirmed": true,
+			downgrade: true,
+			"same-version": true,
+			source: true,
+			target: true,
+			link: true,
+			"link-confirmation": true,
+			"stop-profile": true,
+			"bundle-in-use": true,
 		};
 		var key = code && codes[code];
-		/* The host knows which activity or process still holds this session. Prefer its
-		   precise reason over the generic occupied copy; fall back to the copy when a
-		   result only carries a code. */
-		if (key && !(code === "occupied" && typeof message === "string" && message.trim() !== "")) return tr(key);
-		if (typeof message === "string" && message.trim() !== "") return message;
+		if (key) {
+			var localized = tr(key);
+			if (preferMessage[code] && typeof message === "string" && message.trim() !== ""
+				&& (uiIsZh() || !CJK_RE.test(message))) return message;
+			return localized;
+		}
+		if (typeof message === "string" && message.trim() !== "") return hostDetail(message) || tr("errGeneric");
 		return tr("errGeneric");
 	}
 
+	/* ======================================================================
+	 * 4. State/model selectors — pure helpers over the host list payload
+	 *    (capabilities, targets, filtering, sorting, selection).
+	 * ==================================================================== */
 	function capability(item, action) {
 		if (item.running) return { code: "running" };
 		if (item.capabilities && Object.prototype.hasOwnProperty.call(item.capabilities, action)) return item.capabilities[action];
@@ -603,14 +956,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	}
 
 	function summarize(results) {
-		var summary = { ok: 0, fail: 0, partial: 0, skip: 0, bytes: 0, reminders: 0, failures: [], successes: [], warnings: [] };
+		var summary = { ok: 0, fail: 0, partial: 0, skip: 0, bytes: 0, failures: [], successes: [], warnings: [] };
 		(Array.isArray(results) ? results : []).forEach(function (result) {
 			if (result && result.ok === true) {
 				summary.ok += 1;
 				summary.successes.push(result);
 				if (result.warning) summary.warnings.push(result);
 				summary.bytes += Number(result.bytes) || 0;
-				summary.reminders += Number(result.reminders) || 0;
 			} else {
 				if (result && result.partial) summary.partial += 1;
 				else if (result && result.skipped) summary.skip += 1;
@@ -620,9 +972,12 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		});
 		return summary;
 	}
+	/* ======================================================================
+	 * 5. Presentation — CSS tokens, a11y helpers and small primitives.
+	 * ==================================================================== */
 	var CSS = [
 		".am-page{--am-text-primary:var(--dsw-alias-label-primary,#0f1115);--am-text-secondary:var(--dsw-alias-label-secondary,#545557);--am-text-tertiary:var(--dsw-alias-label-tertiary,#65676b);--am-surface:var(--dsw-alias-bg-layer-1,#fff);--am-accent:var(--dsw-static-blue-600,#2563eb);--am-accent-soft:rgba(37,99,235,.09);--am-success:#147d45;--am-danger:#b42318;--am-warning:#a15c00;display:flex;flex-direction:column;gap:20px;max-width:1080px;padding:6px 0 40px;font-size:13px;color:var(--am-text-primary)}",
-		".am-title{font-size:18px;line-height:1.4;font-weight:600}",
+		".am-title{font-size:18px;line-height:1.4;font-weight:600;margin:0}",
 		".am-sub{font-size:13px;line-height:1.75;color:var(--am-text-secondary);margin-top:6px;max-width:760px}",
 		"body[data-ds-dark-theme] .am-page{--am-text-primary:var(--dsw-static-neutral-bluish-50,#f9fafb);--am-text-secondary:var(--dsw-static-neutral-bluish-200,#e1e5ee);--am-text-tertiary:var(--dsw-static-neutral-bluish-400,#adb2b8);--am-accent:var(--dsw-static-blue-300,#93c5fd);--am-accent-soft:rgba(147,197,253,.16);--am-success:var(--dsw-static-green-400,#4ed17e);--am-danger:#ff9c8f;--am-warning:var(--dsw-static-amber-400,#f7ad31)}",
 		".am-workbench{position:relative;display:flex;flex-direction:column;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.2));border-radius:14px;background:var(--am-surface)}",
@@ -633,7 +988,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		".am-refresh-icon.spinning{animation:am-spin .8s linear infinite}",
 		".am-btn{height:32px;padding:0 13px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.32));background:transparent;color:var(--am-text-primary);font-size:12px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px}",
 		".am-btn{transition:background .12s ease,border-color .12s ease,color .12s ease}",
-		".am-btn:hover:not(:disabled){background:var(--dsw-alias-bg-l1,rgba(127,127,127,.08))}",
+		".am-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}",
 		".am-btn:focus-visible,.am-tab:focus-visible,.am-check:focus-visible{outline:2px solid var(--am-accent);outline-offset:2px}",
 		".am-btn:disabled,.am-btn.primary:disabled,.am-btn.danger:disabled,.am-btn.hazard:disabled{opacity:1;color:var(--am-text-tertiary);border-color:var(--dsw-alias-border-l1,rgba(127,127,127,.22));background:transparent;cursor:not-allowed}",
 		".am-btn.primary{border-color:var(--am-success);color:var(--am-success)}",
@@ -642,21 +997,21 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		".am-btn.hazard{background:#d92d20;border-color:#d92d20;color:#fff;font-weight:600}",
 		".am-btn.hazard:hover:not(:disabled){background:#b42318;border-color:#b42318}",
 		".am-btn.batch{height:32px;padding:0 11px;font-size:12px}",
-		".am-tabs{display:inline-flex;align-self:flex-start;gap:4px;padding:4px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:10px;background:var(--dsw-alias-bg-l1,rgba(127,127,127,.05))}",
+		".am-tabs{display:inline-flex;align-self:flex-start;gap:4px;padding:4px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:10px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.05))}",
 		".am-tab{height:32px;padding:0 16px;border-radius:7px;border:none;background:transparent;color:var(--am-text-secondary);font-size:12px;cursor:pointer}",
 		".am-tab:hover{color:var(--am-text-primary)}",
-		".am-tab.active{background:var(--dsw-alias-bg-l2,rgba(127,127,127,.16));color:var(--am-text-primary);font-weight:600}",
+		".am-tab.active{background:var(--dsw-alias-interactive-bg-active,rgba(127,127,127,.16));color:var(--am-text-primary);font-weight:600}",
 		".am-search{display:flex;align-items:center;gap:8px;flex:1 1 260px;min-width:200px;height:34px;padding:0 10px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));border-radius:8px;background:transparent;color:var(--am-text-primary)}",
 		".am-search:focus-within{border-color:var(--am-accent);box-shadow:0 0 0 2px var(--am-accent-soft)}",
 		".am-search input{flex:1 1 auto;min-width:0;border:0;outline:0;background:transparent;color:inherit;font-size:13px;appearance:none}",
-		".am-search input::placeholder{color:var(--am-text-tertiary);opacity:1}",
+		".am-search input::placeholder{color:var(--am-text-secondary);opacity:1}",
 		".am-search-icon{display:flex;flex:none;color:var(--am-text-secondary)}",
-		".am-search-clear{width:20px;height:20px;border:0;border-radius:50%;background:var(--dsw-alias-bg-l2,rgba(127,127,127,.16));color:var(--am-text-secondary);font-size:13px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}",
+		".am-search-clear{width:20px;height:20px;border:0;border-radius:50%;background:var(--dsw-alias-interactive-bg-active,rgba(127,127,127,.16));color:var(--am-text-secondary);font-size:13px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}",
 		".am-search-clear:hover{color:var(--am-text-primary)}",
 		".am-sort{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--am-text-secondary);white-space:nowrap}",
 		".am-select{position:relative;display:inline-flex;min-width:0;font-size:12px}",
 		".am-select-trigger{height:32px;min-width:104px;padding:0 8px 0 10px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.28));border-radius:7px;background:transparent;color:var(--am-text-primary);font-size:12px;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;white-space:nowrap;transition:border-color .12s ease,background .12s ease}",
-		".am-select-trigger:hover{background:var(--dsw-alias-bg-l1,rgba(127,127,127,.05))}",
+		".am-select-trigger:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.05))}",
 		".am-select-trigger:disabled{opacity:1;color:var(--am-text-tertiary);border-color:var(--dsw-alias-border-l1,rgba(127,127,127,.22));cursor:not-allowed}",
 		".am-select-trigger:focus-visible{outline:2px solid var(--am-accent);outline-offset:1px;border-color:var(--am-accent)}",
 		".am-select-trigger.open{border-color:var(--am-accent)}",
@@ -666,7 +1021,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		".am-select-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:100;min-width:100%;width:max-content;max-width:240px;padding:4px;border:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));border-radius:10px;background:var(--am-surface);box-shadow:0 12px 28px rgba(0,0,0,.18);animation:am-menu .12s ease-out;transform-origin:top left}",
 		".am-select-right .am-select-menu{left:auto;right:0;transform-origin:top right}",
 		".am-select-option{width:100%;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:8px 9px;border:0;border-radius:6px;background:transparent;color:var(--am-text-primary);font-size:12px;line-height:1.4;text-align:left;cursor:pointer;white-space:nowrap;transition:background .1s ease,color .1s ease}",
-		".am-select-option:hover,.am-select-option:focus-visible{background:var(--dsw-alias-bg-l2,rgba(127,127,127,.16))}",
+		".am-select-option:hover,.am-select-option:focus-visible{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.16))}",
 		".am-select-option:focus-visible{outline:2px solid var(--am-accent);outline-offset:-2px}",
 		".am-select-option.selected,.am-select-option.selected:hover,.am-select-option.selected:focus-visible{background:var(--am-accent-soft);color:var(--am-accent);font-weight:600}",
 		".am-select-check{font-size:11px;line-height:1}",
@@ -676,7 +1031,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		".am-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:14px;padding:14px 16px;border-bottom:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.12));background:transparent}",
 		".am-row:last-child{border-bottom:none}",
 		".am-row{transition:background .12s ease}",
-		".am-row:hover{background:var(--dsw-alias-bg-l1,rgba(127,127,127,.05))}",
+		".am-row:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.05))}",
 		".am-row.selected,.am-row.selected:hover{background:var(--am-accent-soft);box-shadow:inset 0 0 0 1px var(--am-accent)}",
 		".am-main{min-width:0;display:flex;flex-direction:column;gap:3px}",
 		".am-titleline{display:flex;align-items:center;gap:8px;min-width:0}",
@@ -687,22 +1042,22 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		".am-time-value{font-variant-numeric:tabular-nums}",
 		".am-row-actions{display:flex;align-items:center;gap:8px;justify-self:end;flex-wrap:wrap;justify-content:flex-end}",
 		".am-badges{display:flex;align-items:center;gap:6px;flex:none}",
-		".am-badge{display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:6px;font-size:11px;line-height:1;font-weight:500;border:1px solid transparent;background:var(--dsw-alias-bg-l2,rgba(127,127,127,.14));color:var(--am-text-secondary);cursor:help;white-space:nowrap}",
+		".am-badge{display:inline-flex;align-items:center;height:22px;padding:0 7px;border-radius:6px;font-size:11px;line-height:1;font-weight:500;border:1px solid transparent;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14));color:var(--am-text-secondary);cursor:help;white-space:nowrap}",
 		".am-badge.ok{color:var(--am-success);background:color-mix(in srgb,var(--am-success) 10%,transparent);border-color:color-mix(in srgb,var(--am-success) 28%,transparent)}",
 		".am-badge.warn{color:var(--am-warning);background:color-mix(in srgb,var(--am-warning) 10%,transparent);border-color:color-mix(in srgb,var(--am-warning) 28%,transparent)}",
 		".am-badge.danger{color:var(--am-danger);background:color-mix(in srgb,var(--am-danger) 10%,transparent);border-color:color-mix(in srgb,var(--am-danger) 28%,transparent)}",
-		".am-badge.muted{color:var(--am-text-secondary);background:var(--dsw-alias-bg-l2,rgba(127,127,127,.12))}",
+		".am-badge.muted{color:var(--am-text-secondary);background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}",
 		".am-check{width:16px;height:16px;flex:none;accent-color:var(--am-accent);cursor:pointer}",
 		".am-check:disabled{cursor:not-allowed;opacity:.5}",
 		".am-checkline{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--am-text-primary);cursor:pointer}",
-		".am-empty-card{display:flex;flex-direction:column;align-items:center;gap:9px;padding:44px 20px;text-align:center;background:var(--dsw-alias-bg-l1,rgba(127,127,127,.025))}",
+		".am-empty-card{display:flex;flex-direction:column;align-items:center;gap:9px;padding:44px 20px;text-align:center;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.025))}",
 		".am-empty-title{font-size:14px;font-weight:600}",
 		".am-empty-hint{font-size:12px;line-height:1.7;color:var(--am-text-secondary);max-width:460px}",
 		".am-empty{font-size:13px;line-height:1.7;color:var(--am-text-secondary);padding:18px 12px;text-align:center}",
 		".am-modal-backdrop{position:fixed;inset:0;z-index:3000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.5);backdrop-filter:blur(3px);animation:am-fade .12s ease-out}",
-		".am-modal{width:min(460px,100%);max-height:calc(100vh - 80px);overflow:auto;display:flex;flex-direction:column;gap:12px;padding:20px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));background:var(--dsw-alias-bg-overlay,#1c2030);box-shadow:0 20px 48px rgba(0,0,0,.5);outline:none;animation:am-pop .14s ease-out}",
+		".am-modal{width:min(460px,100%);max-height:calc(100vh - 80px);overflow:auto;display:flex;flex-direction:column;gap:12px;padding:20px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));background:var(--am-surface,#fff);box-shadow:0 20px 48px rgba(0,0,0,.5);outline:none;animation:am-pop .14s ease-out}",
 		".am-modal.danger{border-color:color-mix(in srgb,var(--am-danger) 55%,transparent)}",
-		".am-modal-title{font-size:16px;line-height:1.4;font-weight:600}",
+		".am-modal-title{font-size:16px;line-height:1.4;font-weight:600;margin:0}",
 		".am-modal-body{font-size:13px;line-height:1.75;color:var(--am-text-secondary)}",
 		".am-modal-summary{font-size:13px;line-height:1.6;color:var(--am-text-secondary)}",
 		".am-modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:4px}",
@@ -741,19 +1096,49 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		"@container (max-width:520px){.am-controls{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.am-search{grid-column:1/-1}.am-summary{grid-template-columns:minmax(0,1fr) 53px 90px 92px;grid-template-rows:32px 18px;gap:3px 5px}.am-summary-status{grid-row:2;grid-column:1/-1}.am-toolbar{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:28px 32px;gap:4px 6px}.am-toolbar .am-stats,.am-toolbar .am-selected-count{justify-self:end}.am-viewbar .am-refresh{width:34px;padding:0;flex:none}.am-refresh span{display:none}}",
 		"@container (max-width:380px){.am-summary{grid-template-columns:minmax(0,1fr) 44px 73px 79px;grid-template-rows:32px 24px;padding-inline:8px}.am-summary-total{grid-column:1/3;grid-row:1}.am-scope-anchor{grid-column:2;grid-row:2}.am-summary-status{grid-column:1;grid-row:2}.am-result{grid-column:3;grid-row:1}.am-empty-all{grid-column:4;grid-row:1}.am-controls,.am-toolbar,.am-viewbar{padding-inline:8px}.am-row{grid-template-columns:24px minmax(0,1fr);gap:6px}.am-log-size{grid-column:2;grid-row:auto;flex-direction:row;gap:7px;align-items:baseline}.am-row-actions{grid-column:2}.am-row-actions .am-btn{padding-inline:6px}.am-row .am-titleline{gap:4px}}",
 		"@media (max-width:520px){.am-modal-backdrop{padding:12px}.am-version-line{gap:5px}.am-version-label{width:56px}.am-version-line .am-btn{padding-inline:8px}}",
+		".am-update-body{display:grid;gap:10px;min-width:0}.am-update-progress{display:grid;gap:5px;min-width:0}.am-update-target{font-weight:600;margin:0}.am-update-recovery{display:grid;gap:6px;min-width:0;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18))}.am-update-recovery h3{margin:4px 0 0;font-size:13px;line-height:1.4;font-weight:600}.am-update-recovery code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font-size:12px;line-height:1.5;padding:6px 8px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.18));border-radius:6px;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.06))}.am-worktree-note{display:grid;gap:4px;min-width:0}",
 	].join("\n");
 
-	var stylesInjected = false;
-	function injectStyles() {
-		if (stylesInjected || typeof document === "undefined") return;
-		stylesInjected = true;
-		var style = document.createElement("style");
-		style.setAttribute("data-dsh-archived-manager", "1");
-		style.textContent = CSS;
-		document.head.appendChild(style);
+	/**
+	 * Inject the plugin stylesheet once per plugin fiber. The returned remover is
+	 * registered through `ctx.effect`, so an HMR unload or disable removes the
+	 * exact element instead of leaving a module-global singleton behind.
+	 */
+	function injectStyles(ctx) {
+		if (typeof document === "undefined") return;
+		var apply = function () {
+			var style = document.createElement("style");
+			style.setAttribute("data-dsh-archived-manager", "1");
+			style.textContent = CSS;
+			document.head.appendChild(style);
+			return function () {
+				if (style && style.parentNode) style.parentNode.removeChild(style);
+			};
+		};
+		try {
+			if (ctx && typeof ctx.effect === "function") ctx.effect(apply, "archived-manager: styles");
+			else apply();
+		} catch (error) {
+			try { apply(); } catch (ignored) { /* no DOM in this shell */ }
+		}
 	}
+	/* ======================================================================
+	 * 6. Views — the settings.section page: data loading, selection, dialogs,
+	 *    in-page self-update confirmation/progress and the workbench rows.
+	 * ==================================================================== */
 	function Page(props) {
 		if (props && typeof props.t === "function") translate = props.t;
+		// DSH passes the standard `useTheme` slot prop. The stylesheet already
+		// follows the host `--dsw-*` tokens via body[data-ds-dark-theme], so the
+		// selected color scheme only labels the root (keeps the current look, no
+		// extra UI).
+		// DSH 0.3.x standard prop is `useTheme(selector, isEqual?)`: it requires a
+		// selector. Calling it with no argument throws inside render and leaves the
+		// settings pane blank. Branch on `active.colorScheme`, not on preference or
+		// theme id, per the DSH 0.3 theme contract.
+		var themeSnapshot = props && typeof props.useTheme === "function"
+			? props.useTheme(function (snapshot) { return snapshot && snapshot.active ? snapshot.active.colorScheme : null; })
+			: null;
 		var tabState = useState("archived");
 		var tab = tabState[0];
 		var setTab = tabState[1];
@@ -839,8 +1224,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		var setGuide = guideState[1];
 		var pendingWarningState = useState(null);
 		var pendingWarning = pendingWarningState[0], setPendingWarning = pendingWarningState[1];
-		var dialogOpen = confirm !== null || info !== null || guide !== null;
-		var locked = busy || Boolean(update && update.busy) || updatePhase === "preparing" || phase !== "ready";
 		var actionRef = React.useRef(false);
 		var updateRef = React.useRef(false);
 		var statusRequest = React.useRef(null);
@@ -855,6 +1238,34 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		var menuRef = React.useRef(null);
 		var menuTriggerRef = React.useRef(null);
 		var pendingFocusRef = React.useRef(false);
+		// In-page self-update: a confirmation dialog state machine instead of an
+		// external control page. `updateConfirm` = {job, confirmation, token,
+		// step: "confirm"|"progress", reconnect, error}; a reload while a job is
+		// active resumes the progress card from the status route.
+		var updateConfirmState = useState(null);
+		var updateConfirm = updateConfirmState[0];
+		var setUpdateConfirm = updateConfirmState[1];
+		var updateDialogRef = React.useRef(null);
+		var modalRef = React.useRef(null);
+		var dismissedUpdateJobRef = React.useRef(null);
+		// The update confirmation/progress cards are real modals too: sharing
+		// `dialogOpen` gives them the focus trap, Escape ownership, background
+		// lock and focus restoration that the confirm/info/guide modals already
+		// have. State hook order above is unchanged; only derived values moved
+		// below the updateConfirm state declaration.
+		var dialogOpen = confirm !== null || info !== null || guide !== null || updateConfirm !== null;
+		var updateModalOpen = updateConfirm !== null;
+		var updateModalStep = updateConfirm ? (updateConfirm.step || "progress") : "";
+		var updateModalKey = updateModalOpen
+			? updateModalStep + ":" + (updateConfirm.job && updateConfirm.job.id ? updateConfirm.job.id : "")
+			: "";
+		var locked = busy || Boolean(update && update.busy) || updatePhase === "preparing" || phase !== "ready" || updateModalOpen;
+		modalRef.current = {
+			info: info !== null,
+			guide: guide !== null,
+			pendingBusy: pendingBusy,
+			update: updateConfirm,
+		};
 
 		function keyOf(entry) {
 			return entry.batch + "/" + entry.id;
@@ -870,19 +1281,30 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			return Promise.all([
 				request("/list"),
 				Promise.resolve().then(function () { return request("/settings"); }).catch(function () { return null; }),
-				Promise.resolve().then(function () { return request("/pending"); }).catch(function () { return null; })
+				Promise.resolve().then(function () { return request("/pending"); }).then(
+					function (data) { return { ok: true, data: data }; },
+					function () { return { ok: false }; }
+				)
 			]).then(function (pair) {
 				var data = pair[0] || {};
 				if (!Array.isArray(data.items) || !Array.isArray(data.removed)) throw new Error("Incomplete session list response");
 				var settingsData = pair[1];
-				var pendingData = pair[2];
+				var pendingResult = pair[2] || { ok: false };
+				var pendingData = pendingResult.ok ? pendingResult.data : null;
 				var nextItems = Array.isArray(data.items) ? data.items : [];
 				var nextRemoved = Array.isArray(data.removed) ? data.removed : [];
 				hasSnapshotRef.current = true;
+				setError(null);
 				setItems(nextItems);
 				setRemoved(nextRemoved);
-				setPendingWarning(pendingData && typeof pendingData.warning === "string" ? pendingData.warning : null);
-				setPending(pendingData && Array.isArray(pendingData.items) ? pendingData.items : []);
+				if (pendingResult.ok) {
+					setPendingWarning(pendingData && typeof pendingData.warning === "string" ? pendingData.warning : null);
+					setPending(pendingData && Array.isArray(pendingData.items) ? pendingData.items : []);
+				} else {
+					// A transient /pending failure must not erase the last shown
+					// pending-deletion queue; keep its items and flag the stale read.
+					setPendingWarning(pending.length > 0 ? tr("pendingUnavailable") : null);
+				}
 				setRemovedWarnings(Array.isArray(data.removedWarnings) ? data.removedWarnings : []);
 				setAttachments(data.attachments && typeof data.attachments === "object"
 					? { bytes: Number(data.attachments.bytes) || 0, files: Number(data.attachments.files) || 0 }
@@ -896,9 +1318,12 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					setSelected([]);
 					setRemovedSelected([]);
 				}
+				setSelectionNotice("");
 				setPhase("ready");
 			}).catch(function (failure) {
-				setError(String(failure && failure.message ? failure.message : failure));
+				setError(failure && failure.code
+					? errorText(failure.code, failure.message || String(failure))
+					: String(failure && failure.message ? failure.message : failure));
 				setPhase(hasSnapshotRef.current ? "stale" : "failed");
 			}).finally(function () {
 				loadRef.current = false;
@@ -976,7 +1401,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			switch (entry.state) {
 				case "free": return tr("guideFree");
 				case "missing": return tr("guideMissing");
-				case "unavailable": return tr("guideUnavailable", { reason: entry.reason || "—" });
+				case "unavailable": return tr("guideUnavailable", { reason: hostDetail(entry.reason) || "—" });
 				case "running": return tr("guideRunning");
 				case "activity": return tr("guideActivity", { items: activityText(entry.activities) });
 				case "loaded": return tr("guideLoaded");
@@ -984,7 +1409,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					if (entry.holder && entry.holder.self) return tr("guideSelf", { pid: entry.holder.pid });
 					return tr("guideExternal", { holder: holderText(entry.holder) });
 				default:
-					return tr("guideUnknown") + (entry.lock && entry.lock.reason ? " " + entry.lock.reason : "");
+					return tr("guideUnknown") + (entry.lock && entry.lock.reason ? " " + hostDetail(entry.lock.reason) : "");
 			}
 		}
 
@@ -1014,19 +1439,36 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		function recordGuide() {
 			if (!guide || pendingBusy) return;
 			var items = guide.entries.map(function (entry) {
-				var item = { id: entry.id, scope: entry.batch ? "removed" : "archived", title: entry.title || entry.id };
+				// Match the journal's 300-character title cap so a single bounded
+				// chunk stays well below the route's default request-body limit.
+				var item = { id: entry.id, scope: entry.batch ? "removed" : "archived", title: String(entry.title || entry.id).slice(0, 300) };
 				if (entry.batch) item.batch = entry.batch;
 				return item;
 			});
 			setPendingBusy(true);
-			request("/pending/add", {
-				items: items,
-				reason: { code: "restart-required", message: tr("errRestartRequired") }
-			}).then(function (data) {
-				if (Array.isArray(data.items)) setPending(data.items);
+			// Route body limits are finite; post in bounded chunks so a guide with
+			// many long-titled entries cannot trip "request body too large". The
+			// journal de-duplicates by key, so a retry after a mid-way failure is safe.
+			var chunks = [];
+			for (var offset = 0; offset < items.length; offset += 50) chunks.push(items.slice(offset, offset + 50));
+			var latestPending = null;
+			var chain = Promise.resolve();
+			chunks.forEach(function (chunk) {
+				chain = chain.then(function () {
+					return request("/pending/add", {
+						items: chunk,
+						reason: { code: "restart-required", message: tr("errRestartRequired") }
+					}).then(function (data) {
+						if (Array.isArray(data.items)) latestPending = data.items;
+					});
+				});
+			});
+			chain.then(function () {
+				if (latestPending) setPending(latestPending);
 				setGuide(null);
 				setToast({ kind: "ok", text: tr("guideRecorded") });
 			}).catch(function (error) {
+				if (latestPending) setPending(latestPending);
 				var message = errorText(error.code, error.message);
 				setGuide(function (current) { return current ? Object.assign({}, current, { error: message }) : current; });
 				setToast({ kind: "bad", text: message });
@@ -1063,7 +1505,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				h("div", { key: "text", className: "am-pending-text" }, [
 					pending.length ? h("strong", { key: "title" }, tr("pendingTitle", { n: pending.length })) : null,
 					pending.length ? h("p", { key: "body" }, tr("pendingBody")) : null,
-					pendingWarning ? h("p", { key: "warning", className: "am-warning-text" }, pendingWarning) : null
+					pendingWarning ? h("p", { key: "warning", className: "am-warning-text" }, hostDetail(pendingWarning)) : null
 				]),
 				h("div", { key: "actions", className: "am-pending-actions" }, [
 					archived.length ? button("continue-archived", tr("pendingArchived", { n: archived.length }), function () {
@@ -1088,21 +1530,27 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			}, h("div", {
 				className: "am-modal am-guide-modal", ref: confirmRef, tabIndex: -1, role: "dialog", "aria-modal": "true", "aria-label": tr("guideTitle")
 			}, [
-				h("div", { key: "title", className: "am-modal-title" }, tr("guideTitle")),
+				h("h2", { key: "title", className: "am-modal-title" }, tr("guideTitle")),
 				h("div", { key: "body", className: "am-guide-scroll", tabIndex: 0 }, [
 					h("p", { key: "intro", className: "am-guide-intro" }, tr("guideIntro")),
 					guide.loading ? h("p", { key: "checking", className: "am-guide-checking", role: "status" }, tr("guideChecking"))
 						: guide.error ? h("p", { key: "error", className: "am-warning-text", role: "alert" }, tr("guideUnavailable", { reason: guide.error }))
 						: h("ul", { key: "states", className: "am-guide-list" }, diagnosis.map(function (entry, index) {
+							var trees = worktreePaths(entry);
 							return h("li", { key: entry.id + ":" + (entry.batch || "") + ":" + index }, [
 								h("strong", { key: "name" }, labels[index] || entry.id),
-								h("span", { key: "state", className: "am-guide-state" }, diagnosisText(entry))
+								h("span", { key: "state", className: "am-guide-state" }, diagnosisText(entry)),
+								trees.length ? h("div", { key: "worktree", className: "am-warning-text" }, [
+									h("span", { key: "title" }, tr("worktreeRetainedTitle") + " "),
+									h("span", { key: "paths", className: "am-path" }, trees.join(" · "))
+								]) : null
 							]);
 						})),
 					h("strong", { key: "steps-title", className: "am-guide-steps-title" }, tr("guideStepTitle")),
 					h("ol", { key: "steps", className: "am-guide-steps" }, [
 						tr("guideStep1"), tr("guideStep2"), tr("guideStep3"), tr("guideStep4"), tr("guideStep5")
-					].map(function (step, index) { return h("li", { key: index }, step); }))
+					].map(function (step, index) { return h("li", { key: index }, step); })),
+					h("p", { key: "loopback", className: "am-help am-guide-loopback" }, tr("guideLoopback"))
 				]),
 				h("div", { key: "actions", className: "am-modal-actions" }, [
 					h("button", { key: "guide-close", type: "button", ref: cancelRef, className: "am-btn", disabled: pendingBusy, onClick: function () { setGuide(null); } }, tr("guideClose")),
@@ -1183,31 +1631,49 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		useEffect(function () {
 			if (!dialogOpen) return undefined;
 			function onKey(event) {
+				var modal = modalRef.current || {};
+				var update = modal.update === undefined ? null : modal.update;
 				if (event.key === "Escape") {
 					event.preventDefault();
 					event.stopPropagation();
-					if (guide !== null && pendingBusy) return;
-					if (!actionRef.current || info !== null || guide !== null) {
+					if (update !== null) {
+						if ((update.step || "progress") === "confirm") {
+							// Confirming: Escape cancels the prepared update (same as
+							// Cancel), unless the start request is in flight.
+							if (!update.submitting) closeUpdateDialog(update);
+							return;
+						}
+						// Progress: Escape never closes the parent Settings panel.
+						// While a job is active the progress card stays put; once it
+						// is idle/failed, Escape dismisses it (like Close).
+						if (updateJobActive(update.job) || update.submitting) return;
+						closeUpdateDialog(update);
+						return;
+					}
+					if (modal.guide && modal.pendingBusy) return;
+					if (!actionRef.current || modal.info || modal.guide) {
 						setConfirm(null);
 						setInfo(null);
 						setGuide(null);
 					}
 					return;
 				}
-				if (event.key !== "Tab" || !confirmRef.current) return;
-				var nodes = Array.prototype.slice.call(confirmRef.current.querySelectorAll(
+				if (event.key !== "Tab") return;
+				var root = (update !== null ? updateDialogRef : confirmRef).current;
+				if (!root) return;
+				var nodes = Array.prototype.slice.call(root.querySelectorAll(
 					"button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex='0']"
 				)).filter(function (node) { return node.getClientRects().length > 0; });
 				if (nodes.length === 0) return;
 				var first = nodes[0];
 				var last = nodes[nodes.length - 1];
 				var active = document.activeElement;
-				if (!confirmRef.current.contains(active)) {
+				if (!root.contains(active)) {
 					event.preventDefault();
 					first.focus();
 					return;
 				}
-				if (event.shiftKey && (active === first || active === confirmRef.current)) {
+				if (event.shiftKey && (active === first || active === root)) {
 					event.preventDefault();
 					last.focus();
 				} else if (!event.shiftKey && active === last) {
@@ -1221,7 +1687,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				window.removeEventListener("keydown", onKey, true);
 				pendingFocusRef.current = true;
 			};
-		}, [dialogOpen, info !== null, guide !== null, pendingBusy]);
+		}, [dialogOpen, info !== null, guide !== null, pendingBusy, updateModalKey]);
 
 		// Closing a submitted dialog often coincides with a list refresh. Wait
 		// until a connected target is enabled; focusing disabled buttons is a no-op.
@@ -1241,7 +1707,9 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		useEffect(function () {
 			var last = 0;
 			function refresh() {
-				if (locked || actionRef.current || dialogOpen) return;
+				if (actionRef.current || dialogOpen) return;
+				if (busy || Boolean(update && update.busy) || updatePhase === "preparing") return;
+				if (phase === "loading") return;
 				var now = Date.now();
 				if (now - last < 5000) return;
 				last = now;
@@ -1258,7 +1726,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				document.removeEventListener("visibilitychange", onVisibility);
 				clearInterval(timer);
 			};
-		}, [locked, dialogOpen]);
+		}, [locked, dialogOpen, phase]);
 
 		function itemText(item) {
 			return [
@@ -1282,13 +1750,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		function compareItems(a, b) {
 			if (sort === "size") return (b.sizeBytes || 0) - (a.sizeBytes || 0) || String(a.id).localeCompare(String(b.id));
 			if (sort === "archived") return (b.archivedAt || 0) - (a.archivedAt || 0) || String(a.id).localeCompare(String(b.id));
-			if (sort === "title") return String(a.title || "").localeCompare(String(b.title || ""), ZH ? "zh-CN" : "en") || String(a.id).localeCompare(String(b.id));
+			if (sort === "title") return String(a.title || "").localeCompare(String(b.title || ""), uiIsZh() ? "zh-CN" : "en") || String(a.id).localeCompare(String(b.id));
 			return (b.lastUsedAt || b.createdAt || 0) - (a.lastUsedAt || a.createdAt || 0) || String(a.id).localeCompare(String(b.id));
 		}
 
 		function compareRemoved(a, b) {
 			if (removedSort === "size") return (b.bytes || 0) - (a.bytes || 0) || String(a.id).localeCompare(String(b.id));
-			if (removedSort === "title") return String(a.title || "").localeCompare(String(b.title || ""), ZH ? "zh-CN" : "en") || String(a.id).localeCompare(String(b.id));
+			if (removedSort === "title") return String(a.title || "").localeCompare(String(b.title || ""), uiIsZh() ? "zh-CN" : "en") || String(a.id).localeCompare(String(b.id));
 			return (b.movedAt || 0) - (a.movedAt || 0) || String(a.id).localeCompare(String(b.id));
 		}
 
@@ -1336,6 +1804,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 
 		function toggle(id) {
 			if (locked || actionRef.current) return;
+			setSelectionNotice("");
 			setSelected(function (current) {
 				return current.indexOf(id) >= 0
 					? current.filter(function (value) { return value !== id; })
@@ -1345,11 +1814,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 
 		function toggleAll() {
 			if (locked || actionRef.current) return;
+			setSelectionNotice("");
 			setSelected(allSelected ? [] : selectable.map(function (item) { return item.id; }));
 		}
 
 		function toggleRemoved(key) {
 			if (locked || actionRef.current) return;
+			setSelectionNotice("");
 			setRemovedSelected(function (current) {
 				return current.indexOf(key) >= 0
 					? current.filter(function (value) { return value !== key; })
@@ -1359,23 +1830,32 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 
 		function toggleAllRemoved() {
 			if (locked || actionRef.current) return;
+			setSelectionNotice("");
 			setRemovedSelected(allRemovedSelected ? [] : sortedRemoved.map(keyOf));
 		}
 
 		function clearFilters() {
 			if (locked || actionRef.current) return;
+			setSelectionNotice("");
 			setQuery("");
 			setFilter("all");
 		}
 
 		function clearRemovedFilters() {
 			if (locked || actionRef.current) return;
+			setSelectionNotice("");
 			setRemovedQuery("");
 		}
 
 		function failureTitle(failure) {
 			if (!failure) return tr("errGeneric");
 			if (failure.title && failure.title !== failure.id) return failure.title;
+			// Unreadable-batch warnings pushed into preview.blocked carry only a
+			// batch name and reason (no id/title); keep the batch identity visible
+			// instead of collapsing to a generic "operation failed".
+			if (typeof failure.batch === "string" && failure.batch !== "" && !failure.id) {
+				return tr("blockedBatchLabel", { batch: failure.batch });
+			}
 			var entry = (failure.batch ? removed : items).find(function (candidate) {
 				return candidate.id === failure.id && (!failure.batch || candidate.batch === failure.batch);
 			});
@@ -1386,12 +1866,9 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var reason = errorText(failure && failure.code, failure && (failure.error || failure.reason));
 			if (!failure || !failure.partial) return reason;
 			var label = failure.logsMoved ? "partialMoved" : failure.logsRestored ? "partialRestored" : "partialReason";
-			return tr(label, { reason: failure.error || reason });
+			return tr(label, { reason: reason });
 		}
 
-		function reminderText(count) {
-			return count > 0 ? tr("toastReminders", { n: count }) : "";
-		}
 
 		function finish(summary, meta) {
 			actionRef.current = false;
@@ -1435,7 +1912,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					var code = entry.code || (entry.warning ? "protected-content" : undefined);
 					return Object.assign({
 						title: failureTitle(entry),
-						reason: entry.warning || failureReason(entry)
+						reason: entry.warning ? (hostDetail(entry.warning) || failureReason(entry)) : failureReason(entry)
 					}, entry.id ? { id: entry.id } : {}, entry.batch ? { batch: entry.batch } : {}, code ? { code: code } : {});
 				})
 			} : null);
@@ -1445,15 +1922,26 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				showRemoved: meta.showRemoved && (summary.ok > 0 || failures.some(function (failure) { return failure.recoveryBatch; }))
 			});
 			void load({ silent: true, keepSelection: true });
+			if (meta.refreshSessions && (summary.ok > 0 || summary.partial > 0)) refreshHostSessionsList();
 		}
 
-		function failRequest(failure) {
+		function failRequest(failure, meta) {
 			actionRef.current = false;
 			setBusy(false);
 			setConfirm(null);
-			setReport({ title: failure && failure.code === "state-changed" ? tr("rangeChanged") : tr("operationUnknown"), failures: [{ title: failure && failure.code === "state-changed" ? tr("rangeChanged") : tr("unknownResult"), reason: errorText(failure && failure.code, failure && failure.message) }] });
+			var stateChanged = failure && failure.code === "state-changed";
+			var deterministic = failure && typeof failure.status === "number" && failure.status >= 400 && failure.status < 500;
+			var title = stateChanged ? tr("rangeChanged") : deterministic ? tr("operationFailed") : tr("operationUnknown");
+			setReport({
+				title: title,
+				failures: [{
+					title: stateChanged ? tr("rangeChanged") : deterministic ? tr("operationFailed") : tr("unknownResult"),
+					reason: errorText(failure && failure.code, failure && failure.message)
+				}]
+			});
 			setPhase("stale");
 			void load({ silent: true, keepSelection: true });
+			if (meta && meta.refreshSessions && (!failure || typeof failure.status !== "number" || failure.status >= 500 || stateChanged)) refreshHostSessionsList();
 		}
 
 		function beginAction(count, allowAll) {
@@ -1467,6 +1955,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			setOperationCount(count);
 			setToast(null);
 			setReport(null);
+			setSelectionNotice("");
 			setMenu(null);
 			return true;
 		}
@@ -1480,7 +1969,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				var actual = data.results.map(function (entry) { return meta.scope === "archived" ? entry.id : keyOf(entry); }).sort();
 				if (JSON.stringify(expected) !== JSON.stringify(actual)) throw new Error("Mismatched action response");
 				finish(summarize(data.results), meta);
-			}).catch(failRequest);
+			}).catch(function (error) { failRequest(error, meta); });
 		}
 
 		function actionResult(kind, summary) {
@@ -1488,7 +1977,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				unarchive: "toastUnarchive", hide: "toastHide", purge: "toastPurge", cleanup: "toastCleanup",
 				restore: "toastRestore", discard: "toastDiscard", empty: "toastDiscard", repair: "toastRepair"
 			};
-			return tr(labels[kind], { n: summary.ok, size: fmtSize(summary.bytes) }) + reminderText(summary.reminders);
+			return tr(labels[kind], { n: summary.ok, size: fmtSize(summary.bytes) });
 		}
 
 		function runPlan(plan) {
@@ -1515,6 +2004,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				allowAll: kind === "empty",
 				preserveRows: kind === "repair",
 				showRemoved: kind === "hide",
+				refreshSessions: kind === "unarchive" || kind === "restore" || kind === "repair",
 				blocked: plan.blocked,
 				ok: function (summary) { return actionResult(kind, summary); }
 			});
@@ -1541,7 +2031,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 						return text + (summary.ok ? " · " + tr("retentionSwept", { n: summary.ok, size: fmtSize(summary.bytes) }) : "");
 					}
 				});
-			}).catch(failRequest);
+			}).catch(function (error) { failRequest(error, { refreshSessions: false }); });
 		}
 
 		function localPlan(kind, entries) {
@@ -1580,11 +2070,14 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			}
 			var quick = options && options.quick && plan.targets.length === 1 && plan.blocked.length === 0;
 			var serverPreview = global || (plan.targets.length > 0 && kind !== "unarchive" && kind !== "cleanup" && kind !== "repair");
+			returnFocusRef.current = options && options.trigger || (typeof document !== "undefined" ? document.activeElement : null);
 			if (quick && !serverPreview) {
+				// One-click actions never open a dialog; restore focus after the
+				// row disappears so keyboard users do not fall back to <body>.
+				pendingFocusRef.current = true;
 				runPlan(plan);
 				return;
 			}
-			returnFocusRef.current = options && options.trigger || document.activeElement;
 			setMenu(null);
 			if (!serverPreview) {
 				setConfirm(plan);
@@ -1601,6 +2094,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			}
 
 			if (quick) {
+				pendingFocusRef.current = true;
 				if (!beginAction(1, false)) return;
 				previewPlan(plan, input).then(function (checked) {
 					actionRef.current = false;
@@ -1634,8 +2128,8 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			else openConfirm("retention", [], { days: days });
 		}
 
-		function button(key, label, onClick, disabled, danger) {
-			return h("button", { key: key, type: "button", className: "am-btn" + (danger ? " danger" : ""), disabled: Boolean(disabled), onClick: function (event) {
+		function button(key, label, onClick, disabled, danger, ref) {
+			return h("button", { key: key, ref: ref || undefined, type: "button", className: "am-btn" + (danger ? " danger" : ""), disabled: Boolean(disabled), onClick: function (event) {
 				if (!disabled) onClick(event);
 			} }, label);
 		}
@@ -1651,7 +2145,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				if (!Array.isArray(data.files)) throw new Error("Invalid file response");
 				setFiles(function (current) { var next = Object.assign({}, current); next[key] = data; return next; });
 			}).catch(function (error) {
-				setFiles(function (current) { var next = Object.assign({}, current); next[key] = { error: String(error.message || error) }; return next; });
+				setFiles(function (current) { var next = Object.assign({}, current); next[key] = { error: errorText(error.code, error.message || String(error)) }; return next; });
 			});
 		}
 		function openFolder(item, file, workspace) {
@@ -1668,20 +2162,20 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			return h("div", { key: "files", className: "am-file-list" }, [
 				h("strong", { key: "title" }, tr("files")),
 				h("p", { key: "coverage", className: "am-help" }, tr("filesCoverage")),
-				data.warning ? h("p", { key: "warning", className: "am-warning-text" }, data.warning) : null,
+				data.warning ? h("p", { key: "warning", className: "am-warning-text" }, hostDetail(data.warning)) : null,
 				data.files.length === 0 ? h("p", { key: "empty" }, tr("filesEmpty")) : data.files.map(function (file, index) {
 					return h("div", { key: file.path + index, className: "am-file" }, [
 						h("strong", { key: "name" }, file.name || file.path),
-						h("div", { key: "path", className: "am-path" }, tr("path") + "：" + file.path),
-						h("div", { key: "folder", className: "am-path" }, tr("folder") + "：" + file.directory),
-						file.reason ? h("div", { key: "reason", className: "am-warning-text" }, file.reason) : file.status !== "exists" && file.status !== "available" ? h("div", { key: "status", className: "am-help" }, file.status === "file-missing" || file.status === "missing" ? tr("fileMissing") : file.canOpen ? "" : tr("unavailable")) : null,
+						h("div", { key: "path", className: "am-path" }, labelValue(tr("path"), file.path)),
+						h("div", { key: "folder", className: "am-path" }, labelValue(tr("folder"), file.directory)),
+						file.reason ? h("div", { key: "reason", className: "am-warning-text" }, hostDetail(file.reason)) : file.status !== "exists" && file.status !== "available" ? h("div", { key: "status", className: "am-help" }, file.status === "file-missing" || file.status === "missing" ? tr("fileMissing") : file.canOpen ? "" : tr("unavailable")) : null,
 						button("open", tr("openFolder"), function () { openFolder(item, file, false); }, !file.canOpen)
 					]);
 				}),
 				h("div", { key: "workspace", className: "am-file" }, [
 					h("strong", { key: "title" }, tr("workspacePath")),
 					data.workspace ? h("div", { key: "path", className: "am-path" }, data.workspace.path) : h("span", { key: "none" }, tr("noWorkspace")),
-					data.workspace && data.workspace.reason ? h("div", { key: "reason", className: "am-help" }, data.workspace.reason) : null,
+					data.workspace && data.workspace.reason ? h("div", { key: "reason", className: "am-help" }, hostDetail(data.workspace.reason)) : null,
 					data.workspace ? button("open", tr("openWorkspace"), function () { openFolder(item, null, true); }, !data.workspace.canOpen) : null
 				])
 			]);
@@ -1711,11 +2205,19 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var actions = removedItem ? ["restore", "discard"] : item.missing ? ["forget"] : ["purge"];
 			var blockers = actions.map(function (action) { return capability(item, action); }).filter(function (access) { return access !== true; })
 				.map(function (access) { return errorText(access.code, access.reason); });
-			var warnings = Array.from(new Set([item.protectionReason, item.sizeWarning].concat(blockers).filter(Boolean)));
+			var warnings = Array.from(new Set([hostDetail(item.protectionReason), hostDetail(item.sizeWarning)].concat(blockers).filter(Boolean)));
+			var trees = worktreePaths(item);
 			return h("div", { key: "details", className: "am-details" }, [
-				h("div", { key: "id", className: "am-path" }, "ID：" + item.id),
+				h("div", { key: "id", className: "am-path" }, labelValue("ID", item.id)),
 				warnings.map(function (warning) { return h("div", { key: warning, className: "am-warning-text" }, warning); }),
-				workspace ? h("div", { key: "workspace", className: "am-path" }, tr("workspacePath") + "：" + workspace) : null,
+				trees.length ? h("div", { key: "worktree", className: "am-worktree-note am-warning-text" }, [
+					h("div", { key: "title" }, tr("worktreeRetainedTitle")),
+					h("div", { key: "label", className: "am-help" }, tr("worktreePathsLabel")),
+					h("ul", { key: "paths", className: "am-report-list" }, trees.map(function (path, index) {
+						return h("li", { key: index, className: "am-report-item am-path" }, path);
+					}))
+				]) : null,
+				workspace ? h("div", { key: "workspace", className: "am-path" }, labelValue(tr("workspacePath"), workspace)) : null,
 				h("div", { key: "times", className: "am-row-meta am-row-times" }, removedItem
 					? timeItem("moved", tr("movedAt"), tr("tipMovedAtLabel"), fmtTime(item.movedAt))
 					: [timeItem("last", tr("lastUsedLabel"), tr("tipLastUsedLabel"), fmtTime(item.lastUsedAt)), timeItem("archived", tr("archivedLabel"), tr("tipArchivedLabel"), typeof item.archivedAt === "number" ? fmtTime(item.archivedAt) : tr("unknownTime"))]),
@@ -1727,10 +2229,12 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var access = capability(item, removedItem ? "discard" : "purge");
 			var restoreAccess = removedItem ? capability(item, "restore") : true;
 			var blocked = access !== true ? access : restoreAccess !== true ? restoreAccess : null;
+			var trees = worktreePaths(item);
 			return h("div", { key: "main", className: "am-main" }, [
 				h("div", { key: "titleline", className: "am-titleline" }, [
 					h("button", { key: "title", type: "button", className: "am-row-title", title: item.title || item.id, "aria-haspopup": "dialog", onClick: function (event) { openInfo({ item: item, removed: removedItem }, event.currentTarget); } }, item.title || tr("noTitle")),
-					item.running ? h("span", { key: "running", className: "am-badge danger" }, tr("running")) : item.missing ? h("span", { key: "missing", className: "am-badge warn" }, tr("missing")) : blocked ? h("span", { key: "protected", className: "am-badge warn", title: errorText(blocked.code, blocked.reason) }, tr(blocked.code === "occupied" ? "occupied" : blocked.code === "restart-required" ? "restartBadge" : "protectedReason")) : null
+					item.running ? h("span", { key: "running", className: "am-badge danger" }, tr("running")) : item.missing ? h("span", { key: "missing", className: "am-badge warn" }, tr("missing")) : blocked ? h("span", { key: "protected", className: "am-badge warn", title: errorText(blocked.code, blocked.reason) }, tr(blocked.code === "occupied" ? "occupied" : blocked.code === "restart-required" ? "restartBadge" : "protectedReason")) : null,
+					trees.length ? h("span", { key: "worktree", className: "am-badge warn", title: tr("worktreeRetainedTitle") + " " + trees.join(" · ") }, tr("worktreeBadge")) : null
 				]),
 				h("div", { key: "meta", className: "am-row-meta", title: workspace || "" }, (workspace || "—") + " · " + (removedItem ? tr("movedAt") : tr("lastUsedLabel")) + " " + (typeof (removedItem ? item.movedAt : item.lastUsedAt) === "number" ? fmtAge(removedItem ? item.movedAt : item.lastUsedAt) : tr("unknownTime")))
 			]);
@@ -1756,7 +2260,9 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var actions = item.running
 				? [h("span", { key: "running-locked", className: "am-help" }, tr("runningLocked")), restartButton].filter(Boolean)
 				: item.missing
-				? [actionButton(item, "cleanup", "cleanup", "cleanup"), repairInRemoved].filter(Boolean)
+				? /* A missing log keeps the native unarchive path: it only edits the
+				     archive registration, so the stale record can return to the sidebar
+				     or be cleared explicitly. */ [actionButton(item, "unarchive", "unarchive", "unarchive", true), actionButton(item, "cleanup", "cleanup", "cleanup"), repairInRemoved].filter(Boolean)
 				: [
 					restartButton,
 					repairInRemoved,
@@ -1789,29 +2295,21 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			]);
 		}
 
-		function validControlUrl(value) {
-			if (typeof value !== "string") return false;
-			try {
-				var base = window.location && window.location.origin;
-				var url = new URL(value, base || "http://localhost");
-				return /^https?:$/.test(url.protocol) && /^\/archived-manager\/update-control\/[a-f0-9]{48}$/.test(url.pathname)
-					&& !url.search && !url.hash && (url.origin === base || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname));
-			} catch (error) { return false; }
-		}
-
 		function updateStatus() {
 			if (statusRequest.current || updateRef.current) return;
 			var reading = request("/update/status");
 			statusRequest.current = reading;
 			reading.then(function (data) {
 				if (statusRequest.current !== reading) return;
-				setUpdate(function (current) {
-					if (current && Object.keys(data).every(function (key) {
-						return key === "job" ? JSON.stringify(current.job) === JSON.stringify(data.job) : current[key] === data[key];
-					})) return current;
-					return Object.assign({}, current || {}, data);
+				setUpdate(function (current) { return mergeUpdateSnapshot(current, data); });
+				setUpdateConfirm(function (current) { return mergeUpdateConfirmState(current, data); });
+			}).catch(function () {
+				// The HMR gap of a self-update can make the route briefly
+				// unreachable: keep the last known job and show reconnecting.
+				setUpdateConfirm(function (current) {
+					return current && current.step === "progress" ? Object.assign({}, current, { reconnect: true }) : current;
 				});
-			}).catch(function () { /* an explicit check reports its own error */ }).finally(function () {
+			}).finally(function () {
 				if (statusRequest.current === reading) statusRequest.current = null;
 			});
 		}
@@ -1844,17 +2342,215 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			statusRequest.current = null;
 			updateRef.current = true;
 			setUpdatePhase("checking"); setUpdateError("");
-			request("/update/check", {}).then(function (data) { setUpdate(data); }).catch(function (error) { setUpdateError(tr("updateFailed", { message: error.message || error })); }).finally(function () { updateRef.current = false; setUpdatePhase(""); });
+			request("/update/check", {}).then(function (data) { setUpdate(data); }).catch(function (error) { setUpdateError(tr("updateFailed", { message: errorText(error.code, error.message || String(error)) })); }).finally(function () { updateRef.current = false; setUpdatePhase(""); });
 		}
 		function prepareUpdate() {
 			if (locked || actionRef.current || updateRef.current || !update || !update.release || !update.canUpdate) return;
+			returnFocusRef.current = menuTriggerRef.current || (typeof document !== "undefined" ? document.activeElement : null);
 			statusRequest.current = null;
 			updateRef.current = true; setUpdatePhase("preparing"); setUpdateError("");
 			request("/update/prepare", { releaseId: update.release.id, version: update.release.version, switchFromLink: update.sourceKind === "link" }).then(function (data) {
-				if (!validControlUrl(data.controlUrl)) throw new Error("Invalid update control URL");
-				setUpdate(function (current) { return Object.assign({}, current, { job: data.job, controlUrl: data.controlUrl }); });
-				window.open(data.controlUrl, "_blank", "noopener,noreferrer");
-			}).catch(function (error) { setUpdateError(error.message || String(error)); }).finally(function () { updateRef.current = false; setUpdatePhase(""); void updateStatus(); });
+				if (!data.confirmation || !data.job || typeof data.confirmToken !== "string" || data.confirmToken.length === 0) throw new Error(tr("updateFailed", { message: "incomplete confirmation" }));
+				setMenu(null);
+				dismissedUpdateJobRef.current = null;
+				setUpdate(function (current) { return Object.assign({}, current, { job: data.job }); });
+				setUpdateConfirm({ job: data.job, confirmation: data.confirmation, token: data.confirmToken, step: "confirm", reconnect: false, error: "" });
+			}).catch(function (error) { setUpdateError(errorText(error.code, error.message || String(error))); }).finally(function () { updateRef.current = false; setUpdatePhase(""); void updateStatus(); });
+		}
+		function updatePhaseText(phase) {
+			var keys = {
+				prepared: "updatePhasePrepared", removing: "updatePhaseRemoving", installing: "updatePhaseInstalling",
+				restoring: "updatePhaseRestoring", verifying: "updatePhaseVerifying", installed: "updatePhaseInstalled",
+				restored: "updatePhaseRestored", "restart-required": "updatePhaseRestartRequired", failed: "updatePhaseFailed", unknown: "updatePhaseUnknown"
+			};
+			return tr(keys[phase] || "updatePhaseUnknown");
+		}
+		function observedText(job) {
+			if (!job) return "";
+			if (!job.installationKnown) return tr("updateObservedUnknown");
+			if (!job.installed) return tr("updateObservedMissing");
+			return tr("updateObserved", { version: job.installedVersion || job.runtimeVersion || "?" });
+		}
+		function startUpdate() {
+			var current = updateConfirm;
+			if (!current || !current.token || current.step !== "confirm" || actionRef.current) return;
+			var jobId = current.job.id, token = current.token;
+			actionRef.current = true;
+			statusRequest.current = null;
+			dismissedUpdateJobRef.current = null;
+			// Keep the one-time token while the request is in flight: the server
+			// deliberately preserves it on a refused start, so a retryable refusal
+			// can be retried without re-preparing the whole update.
+			setUpdateConfirm(Object.assign({}, current, { submitting: true, error: "", reconnect: false }));
+			request("/update/start", { jobId: jobId, confirmToken: token }).then(function (data) {
+				setUpdate(function (currentUpdate) { return Object.assign({}, currentUpdate || {}, { job: data.job }); });
+				setUpdateConfirm(function (state) {
+					return state ? Object.assign({}, state, { job: data.job, step: "progress", token: null, submitting: false, error: "", reconnect: false }) : state;
+				});
+			}).catch(function (error) {
+				var code = error && error.code;
+				var retryable = code === "installation-changed" || code === "busy";
+				var message = errorText(code, error && error.message);
+				setUpdateConfirm(function (state) {
+					if (!state) return state;
+					if (retryable && state.token) return Object.assign({}, state, { submitting: false, error: message });
+					return Object.assign({}, state, { step: "progress", token: null, submitting: false, error: message });
+				});
+			}).finally(function () { actionRef.current = false; });
+		}
+		function updateAction(action) {
+			var current = updateConfirm;
+			var job = current && current.job || update && update.job;
+			if (!job || actionRef.current) return;
+			actionRef.current = true;
+			statusRequest.current = null;
+			request("/update/action", { jobId: job.id, action: action }).then(function (data) {
+				setUpdate(function (currentUpdate) { return Object.assign({}, currentUpdate || {}, { job: data.job }); });
+				setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { job: data.job, step: "progress", error: "" }) : state; });
+			}).catch(function (error) {
+				setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { error: errorText(error.code, error.message) }) : state; });
+			}).finally(function () { actionRef.current = false; });
+		}
+		// Poll faster than the background 5 s version timer while a job is in an
+		// active phase; a hidden page pauses and a disconnected route backs off.
+		useEffect(function () {
+			if (!updateConfirm) return undefined;
+			var cancelled = false, timer, delay = 1500;
+			function read() {
+				if (document.visibilityState === "hidden") { timer = setTimeout(read, 1500); return; }
+				var reading = request("/update/status");
+				reading.then(function (data) {
+					if (cancelled) return;
+					delay = 1500;
+					setUpdate(function (currentUpdate) { return mergeUpdateSnapshot(currentUpdate, data); });
+					setUpdateConfirm(function (state) { return mergeUpdateConfirmState(state, data); });
+					var terminal = data.job && !data.job.busy && ["installed", "restored", "restart-required", "failed", "unknown", "prepared"].indexOf(data.job.phase) !== -1;
+					if (terminal) cancelled = true;
+				}).catch(function () {
+					if (cancelled) return;
+					delay = Math.min(delay * 2, 10000);
+					setUpdateConfirm(function (state) { return state ? Object.assign({}, state, { reconnect: true }) : state; });
+				}).finally(function () {
+					// Stop the fast poll once the job settles: the background 5 s
+					// version check keeps the panel fresh without busy-looping.
+					if (cancelled) return;
+					timer = setTimeout(read, delay);
+				});
+			}
+			timer = setTimeout(read, 500);
+			return function () { cancelled = true; clearTimeout(timer); };
+		}, [
+			Boolean(updateConfirm),
+			updateModalStep,
+			updateConfirm && updateConfirm.job && updateConfirm.job.id,
+			updateConfirm && updateConfirm.job && updateConfirm.job.phase,
+			Boolean(updateConfirm && updateConfirm.job && updateConfirm.job.busy),
+		]);
+		// A page reload during an update resumes the progress card from the
+		// survivor status route without losing an active job. Terminal jobs stay
+		// in the version panel (no modal on every mount); an explicitly dismissed
+		// active job is not reopened by later phase changes.
+		useEffect(function () {
+			var job = update && update.job;
+			if (!updateConfirm && job && updateJobResumable(job) && dismissedUpdateJobRef.current !== job.id) {
+				setUpdateConfirm({ job: job, confirmation: null, token: null, step: "progress", reconnect: false, error: "" });
+			}
+		}, [update && update.job && update.job.id, update && update.job && update.job.phase]);
+		function openUpdateProgress() {
+			var job = update && update.job;
+			if (!job) return;
+			returnFocusRef.current = menuTriggerRef.current || (typeof document !== "undefined" ? document.activeElement : null);
+			setMenu(null);
+			dismissedUpdateJobRef.current = null;
+			if (job.phase === "prepared") {
+				// The one-time token is not recoverable after a reload; the panel is
+				// where the user re-prepares (check + install).
+				setUpdateConfirm({ job: job, confirmation: null, token: null, step: "progress", reconnect: false, error: "" });
+				return;
+			}
+			setUpdateConfirm(function (state) {
+				return state || { job: job, confirmation: null, token: null, step: "progress", reconnect: false, error: "" };
+			});
+		}
+		function closeUpdateDialog(target) {
+			var current = target === undefined ? (modalRef.current && modalRef.current.update) : target;
+			if (current && current.job && current.job.id) dismissedUpdateJobRef.current = current.job.id;
+			setUpdateConfirm(null);
+		}
+		function updateDialog() {
+			if (!updateConfirm) return null;
+			var state = updateConfirm;
+			var job = state.job || update && update.job;
+			var confirmation = state.confirmation;
+			var submitting = Boolean(state.submitting);
+			var active = updateJobActive(job) || submitting;
+			var phase = job ? job.phase : "prepared";
+			var confirming = phase === "prepared" && state.step === "confirm" && Boolean(state.token);
+			var currentVersion = job ? job.previousVersion : update && update.installedVersion;
+			var targetVersion = job ? job.targetVersion : update && update.release && update.release.version;
+			var targetUrl = job ? job.targetUrl : confirmation && confirmation.targetUrl;
+			var recoveryUrl = job ? job.recoveryUrl : confirmation && confirmation.recoveryUrl;
+			var previousKind = job ? job.previousKind : confirmation && confirmation.previousKind;
+			var failure = phase === "failed" || phase === "unknown";
+			var body = [];
+			if (confirming) {
+				body.push(h("p", { key: "target", className: "am-update-target" }, tr("updateConfirmTarget", { current: currentVersion || "?", target: targetVersion || "?" })));
+				body.push(h("p", { key: "running", className: "am-warning-text" }, tr("updateConfirmBody")));
+				body.push(h("p", { key: "keep", className: "am-help" }, tr("updateConfirmKeep")));
+				if (previousKind === "link" || confirmation && previousKind === "link") body.push(h("p", { key: "link", className: "am-help" }, tr("updateConfirmLink")));
+				body.push(h("p", { key: "restart", className: "am-help" }, tr("updateConfirmRestart")));
+				var seenWarnings = new Set();
+				(confirmation && Array.isArray(confirmation.warnings) ? confirmation.warnings : []).forEach(function (warning, index) {
+					if (typeof warning !== "string" || warning.trim() === "") return;
+					if (SERVER_UPDATE_WARNINGS.indexOf(warning) !== -1) return;
+					// Remaining unknown host warnings: show verbatim in Chinese;
+					// in English avoid mixing CJK text into the localized dialog.
+					if (!uiIsZh() && CJK_RE.test(warning)) return;
+					if (seenWarnings.has(warning)) return;
+					seenWarnings.add(warning);
+					body.push(h("p", { key: "warning-" + index, className: "am-help" }, warning));
+				});
+				if (state.error) body.push(h("p", { key: "confirm-error", className: "am-warning-text", role: "alert" }, state.error));
+			} else {
+				body.push(h("section", { key: "status", className: "am-update-progress", "aria-live": "polite" }, [
+					h("strong", { key: "phase" }, updatePhaseText(phase)),
+					h("p", { key: "observed", className: "am-help" }, observedText(job)),
+					state.reconnect ? h("p", { key: "reconnect", className: "am-help", role: "status" }, tr("updateReconnecting")) : null,
+					job && job.error ? h("p", { key: "error", className: "am-warning-text", role: "alert" }, hostDetail(job.error)) : state.error ? h("p", { key: "error", className: "am-warning-text", role: "alert" }, state.error) : null
+				]));
+				if (phase === "prepared" && !state.token) body.push(h("p", { key: "resume", className: "am-help" }, tr("updateConfirmResume")));
+				if (job) {
+					body.push(h("details", { key: "recovery", className: "am-update-recovery", open: failure }, [
+						h("summary", { key: "summary" }, tr("updateRecoverySummary")),
+						h("p", { key: "hint", className: "am-help" }, tr("updateRecoveryHint")),
+						h("h3", { key: "target-label" }, tr("updateTargetUrlLabel")),
+						h("code", { key: "target-url" }, targetUrl || ""),
+						h("h3", { key: "recovery-label" }, previousKind === "link" ? tr("updateRecoveryUrlLabelLink") : tr("updateRecoveryUrlLabel")),
+						h("code", { key: "recovery-url" }, recoveryUrl || ""),
+						h("p", { key: "pinned", className: "am-help" }, tr("updateRecoveryPinned"))
+					]));
+				}
+			}
+			var actions = [];
+			if (confirming) {
+				actions.push(button("update-cancel", tr("updateConfirmCancel"), function () { closeUpdateDialog(updateConfirm); }, submitting, false, cancelRef));
+				actions.push(button("update-start", submitting ? tr("busy") : tr("updateConfirmStart"), startUpdate, submitting, true));
+			} else {
+				if (job && job.canRetry) actions.push(button("update-retry", tr("updateRetry"), function () { updateAction("retry"); }, active));
+				if (job && job.canRestore) actions.push(button("update-restore", previousKind === "link" ? tr("updateRestoreLink") : tr("updateRestore", { version: job.previousVersion }), function () { updateAction("restore"); }, active));
+				actions.push(button("update-reconcile", tr("updateReconcile"), function () { updateAction("reconcile"); }, active));
+				actions.push(button("update-close", tr("updateClose"), function () { closeUpdateDialog(updateConfirm); }, false, false, cancelRef));
+			}
+			return h("div", {
+				key: "update-dialog", className: "am-modal-backdrop",
+				onMouseDown: function (event) { if (event.currentTarget === event.target && !active) closeUpdateDialog(updateConfirm); }
+			}, h("div", {
+				className: "am-modal am-update-modal", ref: updateDialogRef, tabIndex: -1, role: "dialog", "aria-modal": "true", "aria-label": confirming ? tr("updateConfirmTitle") : tr("updateProgressTitle")
+			}, [
+				h("h2", { key: "title", className: "am-modal-title" }, confirming ? tr("updateConfirmTitle") : tr("updateProgressTitle")),
+				h("div", { key: "body", className: "am-update-body" }, body),
+				h("div", { key: "actions", className: "am-modal-actions" }, actions)
+			]));
 		}
 		function togglePopover(id, trigger) {
 			menuTriggerRef.current = trigger;
@@ -1873,7 +2569,6 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var source = update && update.sourceKind;
 			var sourceText = source === "link" ? tr("localSource") : source === "release" ? tr("releaseSource") : source === "missing" ? tr("missingSource") : tr("unknownSource");
 			var release = update && update.release;
-			var control = update && (update.controlUrl || update.job && update.job.controlUrl);
 			var currentVersion = "v" + CLIENT_VERSION;
 			var version = mismatch ? tr("pendingUpdate") : currentVersion;
 			var detailsLabel = tr("versionDetails");
@@ -1892,10 +2587,10 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				]),
 				popover("version", detailsLabel, [
 					h("strong", { key: "title" }, detailsLabel),
-					h("div", { key: "page" }, tr("pageVersion") + "：" + currentVersion),
-					h("div", { key: "runtime" }, tr("serviceVersion") + "：" + (update && update.runtimeVersion || tr("notProvided"))),
-					h("div", { key: "installed" }, tr("installedVersion") + "：" + (update && update.installedVersion || tr("notProvided"))),
-					h("div", { key: "source" }, tr("source") + "：" + sourceText),
+					h("div", { key: "page" }, labelValue(tr("pageVersion"), currentVersion)),
+					h("div", { key: "runtime" }, labelValue(tr("serviceVersion"), update && update.runtimeVersion || tr("notProvided"))),
+					h("div", { key: "installed" }, labelValue(tr("installedVersion"), update && update.installedVersion || tr("notProvided"))),
+					h("div", { key: "source" }, labelValue(tr("source"), sourceText)),
 					h("div", { key: "check-status", role: "status", className: updateError ? "am-warning-text" : "am-help" },
 						updatePhase === "checking" ? tr("checkingUpdate") : updateError || (update && update.busy ? tr("updateBusy") : "")),
 					release && updatePhase !== "checking" && !updateError ? h("div", { key: "release", className: "am-update-result" }, [
@@ -1903,13 +2598,14 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 						release.htmlUrl && /^https:\/\/github\.com\/chen1pengvincent\/dsh-archived-manager\/releases\//.test(release.htmlUrl) ? h("a", { key: "notes", href: release.htmlUrl, target: "_blank", rel: "noopener noreferrer" }, tr("releaseNotes")) : null,
 						update.checkedAt ? h("div", { key: "checked", className: "am-help" }, tr("checkedAt") + " " + fmtTime(typeof update.checkedAt === "number" ? update.checkedAt : Date.parse(update.checkedAt))) : null,
 						(source === "link" || update.relation === "newer") && update.relation !== "older" ? button("install", updatePhase === "preparing" ? tr("updatePreparing") : source === "link" ? tr("switchRelease") : tr("updateTo", { version: release.version }), prepareUpdate, locked || !update.canUpdate || updatePhase !== "") : null,
-						!update.canUpdate && update.capabilityReason ? h("div", { key: "reason", className: "am-help" }, update.capabilityReason) : null
+						!update.canUpdate && update.capabilityReason ? h("div", { key: "reason", className: "am-help" }, hostDetail(update.capabilityReason)) : null
 					]) : null,
-					validControlUrl(control) ? h("div", { key: "control", className: "am-update-result" }, [
-						h("a", { key: "link", href: control, target: "_blank", rel: "noopener noreferrer" }, tr("updateContinue")),
-						h("div", { key: "hint", className: "am-help" }, tr("updateHandoff"))
+					update && update.job ? h("div", { key: "jobPhase", className: "am-update-result" }, [
+						h("div", { key: "phase", role: "status" }, updatePhaseText(update.job.phase)),
+						h("div", { key: "observed", className: "am-help" }, observedText(update.job)),
+						button("open-update", tr("updateProgressTitle"), function () { openUpdateProgress(); }, false)
 					]) : null,
-					update && update.job && update.job.error ? h("div", { key: "jobError", className: "am-warning-text", role: "status" }, update.job.error) : null
+					update && update.job && update.job.error ? h("div", { key: "jobError", className: "am-warning-text", role: "status" }, hostDetail(update.job.error)) : null
 				], "am-version-details")
 			]);
 		}
@@ -1920,7 +2616,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				ref: refreshRef,
 				type: "button",
 				className: "am-btn am-refresh",
-				disabled: busy || Boolean(update && update.busy) || phase === "loading",
+				disabled: busy || Boolean(update && update.busy) || updatePhase === "preparing" || phase === "loading" || dialogOpen,
 				title: tr("refresh"),
 				"aria-label": tr("refresh"),
 				onClick: function () { void load({ keepSelection: true }); }
@@ -1976,8 +2672,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var label = tr(labels[kind], { n: count });
 			var ready = !confirm.loading && !confirm.error;
 			var scopeAllowsSubmit = ready && (count > 0 || isRetention);
-			var restartBlocked = blocked.filter(function (entry) { return entry.code === "restart-required" || entry.code === "occupied" || entry.code === "running" || entry.code === "occupancy-unavailable" || entry.code === "running"; });
+			var restartBlocked = blocked.filter(function (entry) { return entry.code === "restart-required" || entry.code === "occupied" || entry.code === "running" || entry.code === "occupancy-unavailable"; });
 			var size = sizeInfo(targets, true);
+			var worktrees = [];
+			targets.forEach(function (entry) {
+				var paths = worktreePaths(entry);
+				if (paths.length) worktrees.push({ title: failureTitle(entry), paths: paths });
+			});
 			var planContent = ready ? [
 				kind === "empty" ? h("div", { key: "all", className: "am-help" }, tr("previewAll")) : null,
 				isRetention ? h("div", { key: "retention", className: "am-modal-summary" }, tr("retentionPreview", { n: count, days: confirm.days })) : null,
@@ -1989,6 +2690,15 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 						return h("li", { key: fileKey(entry) }, failureTitle(entry));
 					}))
 				]) : !isRetention ? h("div", { key: "none", className: "am-modal-summary" }, tr("previewNone")) : null,
+				worktrees.length > 0 ? h("div", { key: "worktrees", className: "am-preview-set am-warning-text" }, [
+					h("strong", { key: "title" }, tr("worktreeRetainedTitle")),
+					h("ul", { key: "list" }, worktrees.map(function (entry, index) {
+						return h("li", { key: index }, [
+							h("strong", { key: "name" }, entry.title),
+							h("div", { key: "paths", className: "am-path" }, labelValue(tr("worktreePathsLabel"), entry.paths.join(" · ")))
+						]);
+					}))
+				]) : null,
 				blocked.length > 0 ? h("div", { key: "blocked", className: "am-preview-set am-warning-text" }, [
 					h("strong", { key: "count" }, tr("previewBlocked", { n: blocked.length })),
 					h("ul", { key: "list" }, blocked.map(function (entry, index) {
@@ -2005,7 +2715,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			] : h("div", { className: "am-modal-summary", role: "status" },
 				confirm.loading ? tr("previewLoading") : tr("previewFailed", { message: confirm.error }));
 			return h("div", {
-				className: "am-modal-backdrop",
+				key: "confirm", className: "am-modal-backdrop",
 				onMouseDown: function (event) {
 					if (event.target === event.currentTarget && busy !== true) setConfirm(null);
 				}
@@ -2018,7 +2728,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				"aria-label": title,
 				onMouseDown: function (event) { event.stopPropagation(); }
 			}, [
-				h("div", { key: "title", className: "am-modal-title" }, title),
+				h("h2", { key: "title", className: "am-modal-title" }, title),
 				bodies[kind] ? h("div", { key: "body", className: "am-modal-body" }, tr(bodies[kind], { days: confirm.days })) : null,
 				h("div", { key: "plan", className: "am-preview", role: "region", "aria-label": tr("previewScope"), "aria-live": "polite", tabIndex: ready && (count + blocked.length > 4) ? 0 : undefined }, planContent),
 				danger && scopeAllowsSubmit ? h("label", { key: "check", className: "am-checkline" }, [
@@ -2145,9 +2855,9 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					className: "am-select-trigger" + (open ? " open" : ""),
 					"aria-haspopup": "listbox",
 					"aria-expanded": open,
-					"aria-disabled": locked,
+					"aria-disabled": disabled,
 					"aria-label": ariaLabel,
-					disabled: locked,
+					disabled: disabled,
 					onClick: toggle,
 					onKeyDown: onTriggerKey
 				}, [
@@ -2267,13 +2977,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				report ? h("strong", { key: "report" }, report.title) : null,
 				toast && (!report || toast.text !== report.title) ? h("p", { key: "toast" }, toast.text) : null,
 				reasons.length ? h("ul", { key: "reasons", className: "am-report-list" }, reasons.map(function (entry, index) {
-					return h("li", { key: index, className: "am-report-item" }, entry.title + " · " + entry.reason);
+					return h("li", { key: index, className: "am-report-item" }, entry.title + " · " + hostDetail(entry.reason));
 				})) : null,
 				warnings.length ? h("div", { key: "warnings" }, [
-					h("strong", { key: "title" }, tr("removedWarningsTitle", { n: warnings.length })),
-					h("p", { key: "hint" }, tr("removedWarningsHint")),
+					h("strong", { key: "title" }, warningsLabel()),
+					h("p", { key: "hint" }, warningsHint()),
 					h("ul", { key: "reasons", className: "am-report-list" }, warnings.map(function (entry, index) {
-						return h("li", { key: index, className: "am-report-item" }, entry.batch + " · " + entry.reason);
+						return h("li", { key: index, className: "am-report-item" }, warningLine(entry));
 					}))
 				]) : null
 			]);
@@ -2283,7 +2993,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			}, h("div", {
 				className: "am-modal am-info-modal", ref: confirmRef, tabIndex: -1, role: "dialog", "aria-modal": "true", "aria-label": title
 			}, [
-				h("div", { key: "title", className: "am-modal-title am-path" }, title),
+				h("h2", { key: "title", className: "am-modal-title am-path" }, title),
 				h("div", { key: "body", className: "am-info-scroll", tabIndex: 0 }, content),
 				h("div", { key: "actions", className: "am-modal-actions" }, [
 					guideTargets.length ? button("guide", tr("guideOpen"), function () {
@@ -2341,6 +3051,27 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			]);
 		}
 
+		function isMigrationWarning(entry) {
+			return Boolean(entry) && (entry.kind === "migration" || entry.batch === "state-migration");
+		}
+		function warningsLabel() {
+			var migrations = removedWarnings.filter(isMigrationWarning).length;
+			var others = removedWarnings.length - migrations;
+			if (migrations > 0 && others > 0) return tr("removedWarningsMixedTitle", { n: removedWarnings.length });
+			if (migrations > 0) return tr("migrationWarningsTitle", { n: migrations });
+			return tr("removedWarningsTitle", { n: removedWarnings.length });
+		}
+		function warningsHint() {
+			var migrations = removedWarnings.filter(isMigrationWarning).length;
+			var others = removedWarnings.length - migrations;
+			if (migrations > 0 && others > 0) return tr("removedWarningsMixedHint");
+			if (migrations > 0) return tr("migrationWarningsHint");
+			return tr("removedWarningsHint");
+		}
+		function warningLine(entry) {
+			return (isMigrationWarning(entry) ? tr("stateMigrationLabel") : entry.batch) + " · " + hostDetail(entry.reason);
+		}
+
 		function summaryBar(isRemoved, all, visible) {
 			var hasSnapshot = hasSnapshotRef.current || phase === "ready" || phase === "stale" || items.length > 0 || removed.length > 0;
 			var total = hasSnapshot ? tr("showing", { shown: visible.length, total: all.length }) + " · " + summarySize(visible, isRemoved) : tr("logSize") + " —";
@@ -2350,13 +3081,13 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			var status = failed ? tr("refreshFailed")
 				: busy ? operationCount ? tr("processing", { n: operationCount }) : tr("busy")
 				: phase === "loading" ? tr("loading")
-				: hasWarnings ? tr("removedWarningsTitle", { n: removedWarnings.length })
-				: selectionNotice || (toast ? toast.text : report ? report.title : "");
+				: hasWarnings ? warningsLabel()
+				: (toast ? toast.text : report ? report.title : selectionNotice);
 			var scopeLabel = tr("scopeLabel");
 			return h("div", { key: "summary", className: "am-summary" }, [
 				h("span", { key: "total", className: "am-summary-total", title: total }, total),
 				h("div", { key: "scope", className: "am-popover-anchor am-scope-anchor" }, [
-					h("button", { key: "trigger", type: "button", className: "am-btn am-quiet", disabled: !hasSnapshot, "aria-expanded": menu === "scope", "aria-controls": "am-popover-scope",
+					h("button", { key: "trigger", type: "button", className: "am-btn am-quiet", disabled: !hasSnapshot || dialogOpen, "aria-expanded": menu === "scope", "aria-controls": "am-popover-scope",
 						onClick: function (event) { togglePopover("scope", event.currentTarget); }
 					}, scopeLabel),
 					popover("scope", tr("scopeTitle"), [
@@ -2366,7 +3097,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 					])
 				]),
 				h("span", { key: "status", className: "am-summary-status" + (failed || hasWarnings || toast && toast.kind === "bad" ? " am-warning-text" : ""), role: failed ? "alert" : "status", title: status }, status),
-				h("button", { key: "result", type: "button", className: "am-btn am-quiet am-result", "aria-haspopup": "dialog", disabled: !canView,
+				h("button", { key: "result", type: "button", className: "am-btn am-quiet am-result", "aria-haspopup": "dialog", disabled: !canView || dialogOpen,
 					onClick: function (event) { openInfo({ showWarnings: hasWarnings }, event.currentTarget); }
 				}, tr(canView ? "operationDetails" : "operationIdle")),
 				h("button", { key: "empty", type: "button", className: "am-btn danger am-empty-all" + (isRemoved ? "" : " am-invisible"),
@@ -2384,19 +3115,38 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			{ id: "archived", label: tr("tabArchived") + " (" + items.length + ")" },
 			{ id: "removed", label: removedWarnings.length ? tr("knownTabCount", { label: tr("tabRemoved"), n: removed.length }) : tr("tabRemoved") + " (" + removed.length + ")" }
 		];
-		return h("div", { className: "am-page", "aria-busy": busy || Boolean(update && update.busy) }, [
-			h("div", { key: "head", className: "am-head" }, [
-				h("div", { key: "text", className: "am-head-text" }, [h("div", { key: "title", className: "am-title" }, tr("title")), h("div", { key: "sub", className: "am-sub" }, tr("subtitle"))]),
+		return h("div", {
+			className: "am-page", "aria-busy": busy || Boolean(update && update.busy),
+			"data-am-color-scheme": typeof themeSnapshot === "string" ? themeSnapshot : null
+		}, [
+			h("div", { key: "head", className: "am-head", "aria-hidden": dialogOpen ? "true" : undefined }, [
+				h("div", { key: "text", className: "am-head-text" }, [h("h2", { key: "title", className: "am-title" }, tr("title")), h("div", { key: "sub", className: "am-sub" }, tr("subtitle"))]),
 				versionPanel(),
 				pending.length || pendingWarning ? pendingBanner() : null
 			]),
-			h("section", { key: "workbench", className: "am-workbench", role: "region", "aria-label": tr("title") }, [
+			h("section", { key: "workbench", className: "am-workbench", role: "region", "aria-label": tr("title"), "aria-hidden": dialogOpen ? "true" : undefined }, [
 				h("div", { key: "viewbar", className: "am-viewbar" }, [
 					h("div", { key: "tabs", className: "am-tabs", role: "tablist", "aria-label": tr("title") }, tabNames.map(function (entry) {
 						return h("button", {
 							key: entry.id, type: "button", role: "tab", "aria-selected": tab === entry.id, title: entry.label,
-							className: "am-tab" + (tab === entry.id ? " active" : ""), disabled: busy || updatePhase === "preparing",
-							onClick: function () { if (actionRef.current) return; setTab(entry.id); setMenu(null); }
+							className: "am-tab" + (tab === entry.id ? " active" : ""), disabled: busy || updatePhase === "preparing" || updateModalOpen,
+							onClick: function () { if (actionRef.current) return; setTab(entry.id); setMenu(null); },
+							onKeyDown: function (event) {
+								if (["ArrowLeft", "ArrowRight", "Home", "End"].indexOf(event.key) < 0) return;
+								var currentIndex = tabNames.findIndex(function (item) { return item.id === tab; });
+								if (currentIndex < 0) return;
+								var nextIndex = event.key === "Home" ? 0
+									: event.key === "End" ? tabNames.length - 1
+									: event.key === "ArrowLeft" ? (currentIndex <= 0 ? tabNames.length - 1 : currentIndex - 1)
+									: (currentIndex + 1) % tabNames.length;
+								if (actionRef.current || busy || updateModalOpen) return;
+								event.preventDefault();
+								setTab(tabNames[nextIndex].id);
+								setMenu(null);
+								var list = event.currentTarget.parentNode;
+								var buttons = list && typeof list.querySelectorAll === "function" ? list.querySelectorAll('[role="tab"]') : null;
+								if (buttons && buttons[nextIndex] && typeof buttons[nextIndex].focus === "function") buttons[nextIndex].focus();
+							}
 						}, entry.label);
 					})), refreshButton()
 				]),
@@ -2406,31 +3156,38 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 				h("div", { key: "list-area", className: "am-list-area", "aria-busy": phase === "loading" }, visible.length > 0
 					? h("div", { className: "am-list", role: "list" }, visible.map(isRemoved ? removedRow : archivedRow))
 					: phase === "loading" ? emptyCard("loading", tr("loading"), "")
-					: phase === "failed" ? emptyCard("failed", tr("refreshFailed"), "")
-					: all.length === 0 ? emptyCard("empty", tr(isRemoved ? removedWarnings.length > 0 ? "removedUnlistedTitle" : "emptyRemovedTitle" : "emptyTitle"), tr(isRemoved ? removedWarnings.length > 0 ? "removedUnlistedHint" : "emptyRemovedHint" : "emptyHint"))
+					: phase === "failed" || phase === "stale" ? emptyCard("failed", tr("refreshFailed"), error ? tr("failed", { message: error }) : "", button("retry", tr("retry"), function () { void load({ keepSelection: true }); }, busy || Boolean(update && update.busy) || updateModalOpen))
+					: all.length === 0 ? emptyCard("empty", tr(isRemoved ? removedWarnings.length > 0 ? "removedUnlistedTitle" : "emptyRemovedTitle" : "emptyTitle"), removedWarnings.length > 0 ? warningsHint() : tr(isRemoved ? "emptyRemovedHint" : "emptyHint"))
 					: emptyCard("filtered", tr(isRemoved ? "removedEmptyFilter" : "filteredEmpty"), tr("filteredEmptyHint"), button("clear", tr("clearFilters"), isRemoved ? clearRemovedFilters : clearFilters, locked))
 				)
 			]),
 			confirmPanel(),
 			infoPanel(),
-			guidePanel()
+			guidePanel(),
+			updateDialog()
 		]);
 	}
 
+	/* ======================================================================
+	 * 7. Plugin registration — locale dictionaries, settings.section slot and
+	 *    the owned style element (both disposed with the Cordis effect).
+	 * ==================================================================== */
 	/**
 	 * Register the plugin-owned dictionaries with DSH's locale service. The
 	 * active UI language then follows Settings → General, not the Electron
 	 * renderer's navigator language.
 	 */
 	function setupLocale(ctx, locale) {
-		if (localeReady || !locale || typeof locale.register !== "function") return false;
+		// No module-global "already registered" flag: every plugin apply registers
+		// through its own effect (disposed on unload) and rebinds the namespace,
+		// so HMR reloads cannot leave a stale dictionary or a dead binding.
+		if (!locale || typeof locale.register !== "function") return false;
 		try {
 			var register = function () {
 				return locale.register(LOCALE_NS, { zh: STR_ZH, en: STR_EN });
 			};
 			if (typeof ctx.effect === "function") ctx.effect(register, "archived-manager: dictionaries");
 			else register();
-			localeReady = true;
 			if (typeof locale.bind === "function") translate = locale.bind(LOCALE_NS);
 			return true;
 		} catch (error) {
@@ -2451,7 +3208,8 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	 * alone instead of failing the whole plugin.
 	 */
 	function install(ctx) {
-		injectStyles();
+		pluginScope = ctx;
+		injectStyles(ctx);
 		try {
 			var locale = ctx.locale;
 			if (!locale && typeof ctx.get === "function") {
