@@ -11,20 +11,20 @@
 [中文说明](#中文说明) · [English](#english)
 
 > **兼容性 / Compatibility**
-> 本版本（0.5.1）面向 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，即 0.3.0-rc.1 起、0.4.0 之前），已在 **DSH 0.3.0-rc.2** 实测，rc.1 通过发布包兼容检查；**不兼容旧内核（DSH < 0.3.0）**。
-> 仍在使用 **DSH < 0.3.0** 的用户请继续使用 [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5)。
-> This release requires **DSH 0.3.x** (`engines.dsh: ^0.3.0-rc.1`, from 0.3.0-rc.1 up to but excluding 0.4.0) and is **not compatible with older kernels (DSH < 0.3.0)**. Users on **DSH < 0.3.0** should stay on [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5).
+> 本版本（0.5.1）面向 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，即 0.3.0-rc.1 起、0.4.0 之前）。DSH **0.3.0-rc.2** 已实测，rc.1 通过发布包兼容检查；**0.3.0-rc.4** 已使用其自带 **Node 24.22.3** 完成 **303/303** 项回归。**不兼容旧内核（DSH < 0.3.0-rc.1）**，旧内核用户请继续使用 [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5)。
+>
+> This release requires **DSH 0.3.x** (`engines.dsh: ^0.3.0-rc.1`, from 0.3.0-rc.1 up to but excluding 0.4.0), including RC3, RC4 and stable 0.3.x. RC4 regression: **303/303 tests passed** with its bundled Node 24.22.3. Users on **DSH < 0.3.0-rc.1** should stay on [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5).
 
 **按内核选择固定版本 / Choose the release pinned to your kernel：**
 
 | DSH 内核 / Kernel | 插件版本 / Plugin | 固定安装包 / Pinned tarball |
 | :--- | :--- | :--- |
-| **0.3.0-rc.1 ≤ DSH < 0.4.0** | **v0.5.1** | [dsh-archived-manager-0.5.1.tgz](https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v0.5.1/dsh-archived-manager-0.5.1.tgz) |
-| **DSH < 0.3.0** | **v0.4.5（保留版 / legacy）** | [dsh-archived-manager-0.4.5.tgz](https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.4.5/dsh-archived-manager-0.4.5.tgz) |
+| **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v0.5.1** | [dsh-archived-manager-0.5.1.tgz](https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v0.5.1/dsh-archived-manager-0.5.1.tgz) |
+| **DSH < 0.3.0-rc.1** | **v0.4.5（保留版 / legacy）** | [dsh-archived-manager-0.4.5.tgz](https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.4.5/dsh-archived-manager-0.4.5.tgz) |
 
-> v0.5.1 通过 `engines.dsh` 声明内核边界，安装和启用时由 DSH 校验。旧内核请始终使用上面的 **v0.4.5 固定地址**，不要使用 `latest`、`main`、无版本 Git 地址或升级到 0.5.x；v0.4.4 和 v0.4.5 Release 都会保留。
-
-> **更新通道 / Update channels：**新旧内核使用**独立 Release 仓库**。旧仓库 Latest 使用带 `engines.dsh: <0.3.0-rc.1` 的 v0.4.5；新仓库只发布新内核包，v0.5.1 是其 Latest。v0.5.1 的页内更新器只访问新仓库，并在卸载前核验目标包的 `engines.dsh`。仍使用旧仓库 v0.5.0 的用户需通过上表固定地址手动升级一次，不要点击其页内更新进行跨仓库迁移。
+> 两个版本的发布包都通过 `engines.dsh` 声明内核边界，安装和启用时由 DSH 校验。**手动安装**必须使用上表固定 tgz 地址；GitHub `releases/latest`、`main` 和无版本 Git 地址不会按内核自动选择插件版本。旧内核不要安装 0.5.x；v0.4.4 和 v0.4.5 Release 都会保留。
+>
+> **更新通道 / Update channels：**新旧内核使用**独立 Release 仓库**。旧仓库 Latest 当前指向带 `engines.dsh: <0.3.0-rc.1` 的 v0.4.5，供旧版页内更新器使用；新仓库只发布新内核包，v0.5.1 是其 Latest。v0.5.1 的页内更新器只访问新仓库，并在卸载前核验目标包的 `engines.dsh`。仍使用旧仓库 v0.5.0 的用户需通过上表固定地址手动升级一次，不要点击其页内更新进行跨仓库迁移。
 
 ---
 
@@ -120,12 +120,11 @@ DSH 0.3.0 的 CLI 语法是 `dsh plugin --profile <profile> <pnpm 参数>`（`--
 pnpm），旧版 `dsh plugin add …` 缺少 `--profile` 会被拒绝：
 
 ```bash
-# 新内核源码（仅开发）或指定 Release（自建 profile，例如 accept）
-dsh plugin --profile accept add github:chen1pengvincent/dsh-archived-manager
+# 指定新内核 Release（自建 profile，例如 accept）
 dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v0.5.1/dsh-archived-manager-0.5.1.tgz
 ```
 
-#### 旧内核安装（DSH < 0.3.0）
+#### 旧内核安装（DSH < 0.3.0-rc.1）
 
 旧内核不要安装上面的 0.5.1 包，请在插件管理中使用以下 **v0.4.5 固定地址**：
 
@@ -232,7 +231,7 @@ node scripts/dev/verify.mjs
 
 ### 🚀 Install / Update
 
-DSH 0.3.x is required (`engines.dsh: ^0.3.0-rc.1`, 0.3.0-rc.1 through <0.4.0); it is **not compatible with older kernels (DSH < 0.3.0)**. Users on DSH < 0.3.0 must stay on [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5).
+DSH 0.3.x is required (`engines.dsh: ^0.3.0-rc.1`, 0.3.0-rc.1 through <0.4.0); it is **not compatible with older kernels (DSH < 0.3.0-rc.1)**. Users on DSH < 0.3.0-rc.1 must stay on [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5).
 
 1. **Desktop (recommended)**: open **Plugins** in the DSH sidebar → **Add plugin**, and paste the Release tarball URL:
 

@@ -4,8 +4,8 @@ import { promises as fs } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zstdCompressSync } from 'node:zlib';
-import { createManager } from '../lib/host.js';
-import { inspectSession, deleteSession, moveSession, decodeLog } from '../lib/session-files.js';
+import { createManager } from '../lib/manager.js';
+import { inspectSession, deleteSession, moveSession, decodeLog } from '../lib/sessions/inspection.js';
 
 const A = 'session-11111111-1111-4111-8111-111111111111';
 const B = 'session-22222222-2222-4222-8222-222222222222';

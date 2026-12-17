@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { zstdCompressSync } from 'node:zlib';
 
-import { createRoutes as createHostRoutes } from '../lib/host.js';
+import { createRoutes as createHostRoutes } from '../lib/routes.js';
 
 const createRoutes = (ctx, options) => createHostRoutes(ctx, { lockFile: async () => {}, ...options });
 

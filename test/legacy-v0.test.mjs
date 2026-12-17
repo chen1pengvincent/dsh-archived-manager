@@ -4,8 +4,8 @@ import { promises as fs } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zstdCompressSync } from 'node:zlib';
-import { createManager } from '../lib/host.js';
-import { decodeLog } from '../lib/session-files.js';
+import { createManager } from '../lib/manager.js';
+import { decodeLog } from '../lib/sessions/inspection.js';
 
 const A = 'session-33333333-3333-4333-8333-333333333333';
 const HEADER = { type: 'session', version: 0, id: A, createdAt: 1788013105250, cwd: '/Users/fixture/Documents/DSH /日常', delegationDepth: 0, agentPreset: 'standard' };

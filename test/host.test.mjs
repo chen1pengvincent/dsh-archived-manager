@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zstdCompressSync } from 'node:zlib';
 
-import { createManager as createHostManager, ManagerError } from '../lib/host.js';
+import { createManager as createHostManager } from '../lib/manager.js';
+import { ManagerError } from '../lib/contracts/errors.js';
 
 const createManager = (ctx) => createHostManager(ctx, { lockFile: async () => {} });
 
