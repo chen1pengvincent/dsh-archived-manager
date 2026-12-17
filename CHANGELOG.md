@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.2 (2026-12-18)
+
+DSH 0.3.0-rc.4 regression and architecture-governance release. The
+compatibility boundary is unchanged: `engines.dsh: ^0.3.0-rc.1` accepts
+0.3.0-rc.1 through <0.4.0 (including RC3, RC4 and stable 0.3.x).
+
+### Changed
+- Optional host-service lookup (`service(ctx, name)`) now has one fail-soft
+  implementation in `lib/platform/service.js`; eight duplicate copies were
+  migrated without changing fallback or error semantics.
+- Retired internal forwarding modules (`lib/update.js`, `lib/update-release.js`,
+  `lib/archive-times.js`, `lib/occupancy.js`) after migrating all callers to the
+  authoritative modules; removed the unused `lib/platform/redact.js`.
+- Architecture coverage now checks resolved/acyclic static and literal dynamic
+  imports and a formatting-tolerant single-service guard; `docs/architecture-governance.md`
+  records the ownership map and decisions. README routing, version badge and
+  pinned install URLs now point at v0.5.2.
+
+### Fixed
+- `scripts/dev/pack.mjs` and `test-matrix.mjs` now read the installed DSH
+  version for compatibility records instead of defaulting to 0.3.0-rc.2 / rc.1.
+
+### Verification
+- 303/303 tests pass with the DSH 0.3.0-rc.4 bundled Node 24.22.3 and in the
+  Electron-as-node/app.asar run; baseline 0.5.1 was 296/296.
+- Real DSH 0.3.0-rc.4 host shadow E2E: host 41/41, hidden-model projection 33/33,
+  client-boot 49/49; contract preflight passes.
+- No user-visible behavior change.
+
 ## 0.5.1 (2026-12-15)
 
 Client UX patch for DSH 0.3.x. The compatibility boundary is unchanged:

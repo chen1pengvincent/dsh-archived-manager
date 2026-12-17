@@ -19,13 +19,23 @@ async function javascriptFiles(directory) {
 
 const moduleName = (path) => relative(libRoot, path).split(sep).join('/');
 
+/** Drop comments so examples in documentation are never read as imports. */
+function code(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+/** Static imports/re-exports and literal dynamic imports. */
 function specifiers(source) {
   const found = [];
+  const text = code(source);
   for (const pattern of [
-    /(?:^|\n)\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
-    /(?:^|\n)\s*export\s+[^'"]*?\s+from\s+['"]([^'"]+)['"]/g,
+    /(?:^|[;\n])\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
+    /(?:^|[;\n])\s*export\s+[^'"]*?\s+from\s+['"]([^'"]+)['"]/g,
+    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
   ]) {
-    for (const match of source.matchAll(pattern)) found.push(match[1]);
+    for (const match of text.matchAll(pattern)) found.push(match[1]);
   }
   return found;
 }
@@ -65,8 +75,9 @@ test('optional host service lookup is fail-soft without a get method', () => {
 test('optional host service lookup has one production implementation', async () => {
   const definitions = [];
   for (const path of await javascriptFiles(libRoot)) {
-    const source = await fs.readFile(path, 'utf8');
-    if (/^(?:export )?function service\(ctx, name\) \{/m.test(source)) definitions.push(moduleName(path));
+    const source = code(await fs.readFile(path, 'utf8'));
+    if (/\bfunction\s+service\s*\(/.test(source)
+      || /(?:^|[;\n])\s*(?:export\s+)?(?:const|let|var)\s+service\s*=/.test(source)) definitions.push(moduleName(path));
   }
   assert.deepEqual(definitions, ['platform/service.js']);
 });

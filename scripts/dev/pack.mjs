@@ -7,7 +7,7 @@
  * Steps: stage the files `package.json.files` selects into a temp directory,
  * set a unique local version, run the bundled `pnpm pack` with lifecycle
  * scripts disabled, assert the packed file list, preflight `engines.dsh`
- * against DSH 0.3.0-rc.1, and record the artifact (sha256 + git state) in
+ * against the installed DSH version (or --dsh), and record the artifact (sha256 + git state) in
  * `.local-builds/artifacts.jsonl`. Installation is intentionally out of scope.
  *
  * Exit codes: 0 ok, 1 verification failed, 2 precondition not met.
@@ -18,7 +18,7 @@ import { join, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import {
-  LOCAL_BUILDS, REPO_ROOT, appPath, bundledNode, bundledPnpm, packageManifest, parseArgs, run, satisfiesDshRange,
+  LOCAL_BUILDS, REPO_ROOT, appPath, bundledNode, bundledPnpm, installedDshVersion, packageManifest, parseArgs, run, satisfiesDshRange,
 } from './lib/runtime.mjs';
 
 const options = parseArgs(process.argv.slice(2));
@@ -35,7 +35,7 @@ if (!range) {
   console.error('FAIL precondition: package.json has no engines.dsh');
   process.exit(2);
 }
-const dshVersion = options.dsh ?? '0.3.0-rc.2';
+const dshVersion = options.dsh ?? installedDshVersion(app) ?? '0.3.0-rc.4';
 const engineCheck = satisfiesDshRange(range, dshVersion);
 if (!engineCheck.ok) {
   console.error(`FAIL compatibility: engines.dsh=${range} excludes DSH ${dshVersion} (${engineCheck.reason})`);

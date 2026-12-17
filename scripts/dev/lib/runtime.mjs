@@ -46,6 +46,17 @@ export function packageManifest() {
   return JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
 }
 
+/** Version of the DSH Desktop runtime described by the app's primary-runtime manifest. */
+export function installedDshVersion(app = appPath()) {
+  if (!app) return undefined;
+  try {
+    const info = JSON.parse(readFileSync(join(app, 'Contents', 'Resources', 'runtime', 'primary-runtime', 'runtime.json'), 'utf8'));
+    return typeof info.desktopVersion === 'string' && info.desktopVersion.trim() !== '' ? info.desktopVersion.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Run one child process to completion.
  * @param command - executable.
