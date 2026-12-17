@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createUpdater } from '../lib/update.js';
-import { PACKAGE_NAME, REPOSITORY, compareVersions, validateRelease, verifyPackage } from '../lib/update-release.js';
+import { createUpdater } from '../lib/updater/job.js';
+import { PACKAGE_NAME, REPOSITORY, compareVersions, validateRelease, verifyPackage } from '../lib/updater/releases.js';
 
 const REGISTRY = Symbol.for('dsh-archived-manager.update-jobs.v1');
 const registry = () => globalThis[REGISTRY];
