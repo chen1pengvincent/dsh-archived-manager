@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { createManager } from '../lib/host.js';
+import { createManager } from '../lib/manager.js';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -125,8 +125,8 @@ test('a host without domain notifications still observes the registry and waits 
 });
 
 test('a reloaded plugin waits for the old ledger write before recording newer archive dates', async (t) => {
-  const { observeArchiveTimes } = await import('../lib/archive-times.js');
-  const reloaded = await import('../lib/archive-times.js?reloaded');
+  const { observeArchiveTimes } = await import('../lib/state/ledger.js');
+  const reloaded = await import('../lib/state/ledger.js?reloaded');
   const ledgerPath = join(tmpdir(), 'archive-time-reload-' + process.pid);
   const entered = Promise.withResolvers(), release = Promise.withResolvers();
   t.after(() => release.resolve());

@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { zstdCompressSync } from 'node:zlib';
 
 import { createManager } from '../lib/manager.js';
-import { createUpdater } from '../lib/update.js';
+import { createUpdater } from '../lib/updater/job.js';
 import { createRoutes } from '../lib/routes.js';
 import * as durable from '../lib/platform/durable-write.js';
 import { BATCH_RE } from '../lib/contracts/validation.js';
