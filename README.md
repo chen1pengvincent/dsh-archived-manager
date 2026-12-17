@@ -284,7 +284,7 @@ After the first successful 0.5.x start the quarantine and state documents live i
 These are the only remaining integrations that are not public DSH seams; each is isolated and degrades safely:
 
 - Occupancy: every session probes the JSONL backend's kernel lock through the host-require bridge (`@deepseek-ai/dsh-session-persistence-jsonl` + `@deepseek-ai/node-addon-system` flock/semaphore) plus the agents/waterfall state; DSH 0.3.x has no public write-lease service. Failures degrade to `occupancy-unavailable`, never to an unsafe delete.
-- Archive-time ledger: listens to the storage domain's `domain/changed` event (the workspace table's `archivedSessionIds`); it does not listen to `workspace/session-archived` / `session-unarchiving` .
+- Archive-time ledger: listens to the storage domain's `domain/changed` event (the workspace table's `archivedSessionIds`); it does not listen to `workspace/session-archived` / `workspace/session-unarchiving`.
 - Missing-log titles: when a session log is gone, the title falls back to the session id; for still-present logs the title/last-prompt read prefers `sessionProjections.getProjectionsFromCache`, with the `storages/session_projcache` file read as a documented fallback for hosts without the projections service.
 - Projection-cache deletion uses the diagnostic `storageDomain.get('session_projcache')` handle (DSH 0.3.0 has no first-class delete); it refuses on any identity doubt and reports a visible warning instead of deleting.
 - Update survivor routes are registered directly on the host web server outside the plugin fiber (a discipline, not an API) with required auth, loopback/Host/Origin guards, one-time confirmation tokens and a TTL that is refreshed by an active page.
