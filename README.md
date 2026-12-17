@@ -205,7 +205,7 @@ Host 侧为无构建步骤的 ESM 模块，依赖方向单向（`contracts ← p
 - **占用检测**：通过宿主 require 桥读取 JSONL 持久化后端的锁语义（`@deepseek-ai/dsh-session-persistence-jsonl` + `@deepseek-ai/node-addon-system` 的 flock/semaphore）以及 agents/waterfall 状态；DSH 0.3.x 没有公开写租约服务。无法确认时降级为 `occupancy-unavailable`，绝不会不安全地删除。
 - **归档时间账本**：监听 `storageDomain` 的 `domain/changed`（workspace 表的 `archivedSessionIds`）来同步；没有监听 `workspace/session-archived` / `session-unarchiving`。
 - **缺失日志标题**：日志已缺失时标题回退为会话 id；仍在的日志优先用 `sessionProjections.getProjectionsFromCache`，对没有 projections 服务的宿主回退读取 `storages/session_projcache` 文件。
-- **投影缓存删除**：使用 `storageDomain.get('session_projcache')` 诊断句柄（DSH 0.3.0 没有公开删除接口），任何身份疑点都拒绝删除并给出可见警告。
+- **投影缓存删除**：使用 `storageDomain.get('session_projcache')` 诊断句柄（DSH 0.3.x 没有公开删除接口），任何身份疑点都拒绝删除并给出可见警告。
 - **更新 survivor 路由**：直接注册在宿主 web server 上、位于插件 fiber 之外（这是约定而非公开 API），带有必需鉴权、回环/Host/Origin 守卫、一次性确认 token 与由活跃页面续期的 TTL。
 - **会话根后端**：会话根解析只接受 `location.kind === 'jsonl'`；若 profile 换成 SQLite 持久化后端，列表/操作会 fail-closed（默认 Desktop 使用 JSONL）。
 - **跨进程写锁**：待删日志、回收站清单、归档时间账本与更新状态都在 `<document>.lock` 写锁内读-改-写；并发的**在线插件更新**仍是单写者假设，同一 home 多 DSH 同时更新属于不支持场景。
@@ -284,7 +284,7 @@ After the first successful 0.5.x start the quarantine and state documents live i
 These are the only remaining integrations that are not public DSH seams; each is isolated and degrades safely:
 
 - Occupancy: every session probes the JSONL backend's kernel lock through the host-require bridge (`@deepseek-ai/dsh-session-persistence-jsonl` + `@deepseek-ai/node-addon-system` flock/semaphore) plus the agents/waterfall state; DSH 0.3.x has no public write-lease service. Failures degrade to `occupancy-unavailable`, never to an unsafe delete.
-- Archive-time ledger: listens to the storage domain's `domain/changed` event (the workspace table's `archivedSessionIds`); it does not listen to `workspace/session-archived` / `session-unarchiving`.
+- Archive-time ledger: listens to the storage domain's `domain/changed` event (the workspace table's `archivedSessionIds`); it does not listen to `workspace/session-archived` / `session-unarchiving` .
 - Missing-log titles: when a session log is gone, the title falls back to the session id; for still-present logs the title/last-prompt read prefers `sessionProjections.getProjectionsFromCache`, with the `storages/session_projcache` file read as a documented fallback for hosts without the projections service.
 - Projection-cache deletion uses the diagnostic `storageDomain.get('session_projcache')` handle (DSH 0.3.0 has no first-class delete); it refuses on any identity doubt and reports a visible warning instead of deleting.
 - Update survivor routes are registered directly on the host web server outside the plugin fiber (a discipline, not an API) with required auth, loopback/Host/Origin guards, one-time confirmation tokens and a TTL that is refreshed by an active page.
