@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.0 (2026-12-25)
+
+**新大版本，适用于 DSH 0.4.x（重点验证 0.4.0-alpha.1），并继续兼容 DSH 0.3.x**：
+`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`（0.3.0-rc.1 至 0.5.0 之前）。
+DSH 0.3.0-rc.1 以下内核继续使用 v0.4.5。
+
+### 兼容与前端边界
+- 汇总 0.6.0 的 DSH 0.4 工作区 v3 适配：环境目录、会话记账优先、回收站记录原工作区 ID
+  并在还原时精确重连、迟到服务重探测、幽灵登记清理、缺失目录回退，以及
+  registry 安装副本改由 DSH 插件页更新。
+- **适配过程不改前端交互**：以 0.5.2 的既有前端界面/交互为准，`client/index.js` 只同步版本
+  常量 `1.0.0`；0.6.0 临时加入的 npm 来源文案与错误提示前端映射已撤回。所有新行为都在 Host
+  后端与更新通道层完成。
+- 当前 profile 与后续 registry 安装可直接使用 DSH 插件页更新；0.6.0 的 npm 用户可直接
+  从插件页更新到 1.0.0。0.5.2 及更早的 GitHub tarball 安装需先移除旧条目，再从 npm 安装
+  `dsh-archived-manager@1.0.0` 一次；数据与设置保留。
+
+### 发布
+- npm `dsh-archived-manager@1.0.0` 与 GitHub Release `v1.0.0`；GitHub Release 写明适用
+  内核与固定 tarball 地址。后续在 npm 发布新版本并批准 staged 发布后，用户可在 DSH 插件页
+  直接点「更新」完成整个更新。
+
 ## 0.6.0 (2026-12-25)
 
 DSH 0.4.0-alpha.1 compatibility and npm one-click update path. Supports
