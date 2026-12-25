@@ -3,7 +3,7 @@
 **DeepSeek Harness (DSH) 会话归档找回、回收站缓冲与磁盘空间彻底清理插件。**  
 *Session Manager plugin for DeepSeek Harness (DSH): search and unarchive sessions, move them to a recoverable Recently Deleted trash bin, and permanently purge archived session logs with identity-checked cache cleanup.*
 
-[![Version](https://img.shields.io/badge/version-1.0.1-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-1.0.2-blue.svg)](./package.json)
 [![DSH](https://img.shields.io/badge/dsh-0.3.x%20%7C%200.4.x-0f172a.svg)](./package.json)
 [![Node Engine](https://img.shields.io/badge/node-%3E%3D24-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
@@ -11,7 +11,7 @@
 [中文说明](#中文说明) · [English](#english)
 
 > **兼容性 / Compatibility**
-> 本版本（1.0.1）同时支持 **DSH 0.3.x 与 0.4.x**（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，即 0.3.0-rc.1 起、0.5.0 之前）。DSH **0.4.0-alpha.1** 已使用其自带 **Node 24.22.3** 完成全量回归和真实宿主端到端验证：从 v3 工作区的 `environments` 解析工作区，移入最近删除、还原，并在次级目录中重新关联原工作区。0.3.x 保留原有 `.path` 回退与 RC4 回归。**不兼容旧内核（DSH < 0.3.0-rc.1）**，旧内核用户请继续使用 [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5)。
+> 本版本（1.0.2）同时支持 **DSH 0.3.x 与 0.4.x**（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，即 0.3.0-rc.1 起、0.5.0 之前）。DSH **0.4.0-alpha.1** 已使用其自带 **Node 24.22.3** 完成全量回归和真实宿主端到端验证：从 v3 工作区的 `environments` 解析工作区，移入最近删除、还原，并在次级目录中重新关联原工作区。0.3.x 保留原有 `.path` 回退与 RC4 回归。**不兼容旧内核（DSH < 0.3.0-rc.1）**，旧内核用户请继续使用 [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5)。
 >
 > This release supports **DSH 0.3.x and 0.4.x** (`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`, from 0.3.0-rc.1 up to but excluding 0.5.0). On **DSH 0.4.0-alpha.1** it passed the full suite and a real-host end-to-end run with its bundled **Node 24.22.3**: workspace resolution from the v3 `environments` table, move to Recently Deleted, restore, and re-attachment in a secondary workspace directory. The 0.3.x legacy `.path` fallback and RC4 regression remain. Users on **DSH < 0.3.0-rc.1** should stay on [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5).
 
@@ -19,21 +19,21 @@
 
 | DSH 内核 / Kernel | 插件版本 / Plugin | 固定安装包 / Pinned tarball |
 | :--- | :--- | :--- |
-| **0.3.0-rc.1 ≤ DSH < 0.5.0**（含 0.3.x、0.4.0-alpha.1 与 0.4.x） | **v1.0.1** | [dsh-archived-manager-1.0.1.tgz](https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v1.0.1/dsh-archived-manager-1.0.1.tgz) |
+| **0.3.0-rc.1 ≤ DSH < 0.5.0**（含 0.3.x、0.4.0-alpha.1 与 0.4.x） | **v1.0.2** | [dsh-archived-manager-1.0.2.tgz](https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v1.0.2/dsh-archived-manager-1.0.2.tgz) |
 | **DSH < 0.3.0-rc.1** | **v0.4.5（保留版 / legacy）** | [dsh-archived-manager-0.4.5.tgz](https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.4.5/dsh-archived-manager-0.4.5.tgz) |
 
 > 两个版本的发布包都通过 `engines.dsh` 声明内核边界，安装和启用时由 DSH 校验。**手动安装** GitHub Release 包时使用上表固定 tgz 地址；GitHub `releases/latest`、`main` 和无版本 Git 地址不会按内核自动选择插件版本。旧内核不要安装 0.6.x / 1.x；v0.4.4 和 v0.4.5 Release 都会保留。
 >
-> **更新通道 / Update channels：**推荐从 **npm 注册表**安装 `dsh-archived-manager@1.0.1`，此后在 DSH 的 **插件 → 会话管理** 详情页直接点「更新」。**从 0.5.2（GitHub tarball 安装）升级**：旧安装不是 npm 源，DSH 插件页不会为它显示版本更新；请先在插件管理中移除旧的 `dsh-archived-manager` 0.5.2，再按 npm 方式安装 1.0.1 一次（会话日志、归档登记、回收站、设置与迁移状态都不会删除）。同版本也提供 Release tarball / Git / 本地 `link:` 安装，但这些非注册表来源没有宿主版本更新按钮，只能使用插件自带的「检查更新」（已校验 Release tarball → `removeBundle` → `installBundle` → 回读，失败恢复原 release）；插件内更新只访问新内核的独立 Release 仓库 `dsh-archived-manager-dsh03`，旧内核保留在旧仓库的 v0.4.5。**从 npm 安装的副本不会走插件内替换流程**，插件会提示改用 DSH 插件页，避免把安装来源改成缓存 tarball 而失去官方页更新。**v0.5.2 及更早的页内更新器只接受旧的 `^0.3.0-rc.1` 声明，无法跨到 1.x**，不要用旧版页内更新跨版本。仍使用旧仓库 v0.5.0 的用户不要跨仓库迁移。
+> **更新通道 / Update channels：**推荐从 **npm 注册表**安装 `dsh-archived-manager@1.0.2`，此后在 DSH 的 **插件 → 会话管理** 详情页直接点「更新」。**从 0.5.2（GitHub tarball 安装）升级**：旧安装不是 npm 源，DSH 插件页不会为它显示版本更新；请先在插件管理中移除旧的 `dsh-archived-manager` 0.5.2，再按 npm 方式安装 1.0.2 一次（会话日志、归档登记、回收站、设置与迁移状态都不会删除）。同版本也提供 Release tarball / Git / 本地 `link:` 安装，但这些非注册表来源没有宿主版本更新按钮，只能使用插件自带的「检查更新」（已校验 Release tarball → `removeBundle` → `installBundle` → 回读，失败恢复原 release）；插件内更新只访问新内核的独立 Release 仓库 `dsh-archived-manager-dsh03`，旧内核保留在旧仓库的 v0.4.5。**从 npm 安装的副本不会走插件内替换流程**，插件会提示改用 DSH 插件页，避免把安装来源改成缓存 tarball 而失去官方页更新。**v0.5.2 及更早的页内更新器只接受旧的 `^0.3.0-rc.1` 声明，无法跨到 1.x**，不要用旧版页内更新跨版本。仍使用旧仓库 v0.5.0 的用户不要跨仓库迁移。
 
 ---
 
 ## 安装 / Install
 
-**推荐：npm 安装（支持 DSH 0.3.x 与 0.4.x，可在 DSH 插件详情页一键更新）。** 在 **插件（Plugins）→ 添加插件** 输入 `dsh-archived-manager@1.0.1`（发布未满 24 小时时请带版本号，避免 pnpm 最短发布时间策略跳过最新版）；非 desktop profile 可用 CLI：
+**推荐：npm 安装（支持 DSH 0.3.x 与 0.4.x，可在 DSH 插件详情页一键更新）。** 在 **插件（Plugins）→ 添加插件** 输入 `dsh-archived-manager@1.0.2`（发布未满 24 小时时请带版本号，避免 pnpm 最短发布时间策略跳过最新版）；非 desktop profile 可用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-archived-manager@1.0.1
+dsh plugin --profile accept add dsh-archived-manager@1.0.2
 ```
 
 **手动安装 tarball（备选）**：使用下方固定地址（与插件内自更新通道一致）：
@@ -50,7 +50,7 @@ dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-archived
 
 从 `0.5.2` 等旧版 tarball 安装升级：旧版页内更新器无法跨到 `1.x`，请在 DSH 插件管理中先移除旧条目，再按上方 npm 命令安装一次（会话日志、回收站与设置均保留）。
 
-> 关于本仓 GitHub 的 `Latest` 标签：`Latest` 刻意保留指向旧内核保留版 `v0.4.5`，因为旧版 `v0.4.x` 页内自更新器读取 `/releases/latest` 时只比较版本号、不预检 `engines.dsh`。这不代表当前推荐版本；DSH 0.3.x / 0.4.x 用户请使用上方 npm 命令或固定 `v1.0.1` 地址。
+> 关于本仓 GitHub 的 `Latest` 标签：`Latest` 刻意保留指向旧内核保留版 `v0.4.5`，因为旧版 `v0.4.x` 页内自更新器读取 `/releases/latest` 时只比较版本号、不预检 `engines.dsh`。这不代表当前推荐版本；DSH 0.3.x / 0.4.x 用户请使用上方 npm 命令或固定 `v1.0.2` 地址。
 
 ---
 
@@ -133,7 +133,7 @@ DSH 0.4.0-alpha.1 的 Desktop 自带 CLI 已支持操作 desktop profile（请�
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入包名：
 
 ```
-dsh-archived-manager@1.0.1
+dsh-archived-manager@1.0.2
 ```
 
 首次安装也可只填 `dsh-archived-manager`。从 npm 安装后，插件详情页会检查 npm 上的新版本并直接提供 **「更新」** 按钮：以后发布新版本时，在 DSH 里点一下即可，不需要另开对话、下载 tgz 或手工替换文件。安装后如宿主提示需要重启，请完全退出（`Cmd+Q`）并重开 DSH 一次。
@@ -141,10 +141,10 @@ dsh-archived-manager@1.0.1
 非 desktop 的自建 profile 也可用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-archived-manager@1.0.1
+dsh plugin --profile accept add dsh-archived-manager@1.0.2
 ```
 
-**从旧版 0.5.2（GitHub tarball 安装）升级**：在 DSH 的 **插件** 页移除旧的 `dsh-archived-manager` 0.5.2，再按上面的 npm 包名安装 `dsh-archived-manager@1.0.1` 一次。旧版自带的「检查更新」会按设计拒绝 1.0.0 变更后的 `engines.dsh` 声明，不能用于跨版本；移除和重装不会删除会话日志、归档登记、回收站、设置或迁移状态。装好后，后续发布新版本即可在 DSH 插件详情页直接点「更新」。
+**从旧版 0.5.2（GitHub tarball 安装）升级**：在 DSH 的 **插件** 页移除旧的 `dsh-archived-manager` 0.5.2，再按上面的 npm 包名安装 `dsh-archived-manager@1.0.2` 一次。旧版自带的「检查更新」会按设计拒绝 1.0.0 变更后的 `engines.dsh` 声明，不能用于跨版本；移除和重装不会删除会话日志、归档登记、回收站、设置或迁移状态。装好后，后续发布新版本即可在 DSH 插件详情页直接点「更新」。
 
 #### 方式二：桌面端插件管理（GitHub Release tarball）
 
@@ -164,7 +164,7 @@ pnpm），旧版 `dsh plugin add …` 缺少 `--profile` 会被拒绝：
 
 ```bash
 # 推荐：npm 注册表（后续在 DSH 插件页一键更新）
-dsh plugin --profile accept add dsh-archived-manager@1.0.1
+dsh plugin --profile accept add dsh-archived-manager@1.0.2
 # 或固定 GitHub Release tarball
 dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v1.0.0/dsh-archived-manager-1.0.0.tgz
 ```
@@ -278,7 +278,7 @@ node scripts/dev/verify.mjs
 
 DSH 0.3.x and 0.4.x are supported (`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`, 0.3.0-rc.1 through <0.5.0); it is **not compatible with older kernels (DSH < 0.3.0-rc.1)**. Users on DSH < 0.3.0-rc.1 must stay on [v0.4.5](https://github.com/chen1pengvincent/dsh-archived-manager/releases/tag/v0.4.5).
 
-1. **npm registry + one-click DSH plugin page update (recommended)**: open **Plugins → Add plugin** and enter `dsh-archived-manager@1.0.1` (or just `dsh-archived-manager` for a first install). Once installed from npm, newer npm releases appear on the plugin's detail page in DSH with an **Update** action. Future updates then take one click in DSH with no extra agent conversation and no manual tarball. For a non-desktop custom profile the CLI equivalent is `dsh plugin --profile <name> add dsh-archived-manager@1.0.1`.
+1. **npm registry + one-click DSH plugin page update (recommended)**: open **Plugins → Add plugin** and enter `dsh-archived-manager@1.0.2` (or just `dsh-archived-manager` for a first install). Once installed from npm, newer npm releases appear on the plugin's detail page in DSH with an **Update** action. Future updates then take one click in DSH with no extra agent conversation and no manual tarball. For a non-desktop custom profile the CLI equivalent is `dsh plugin --profile <name> add dsh-archived-manager@1.0.2`.
 2. **Desktop Release tarball**: open **Plugins** in the DSH sidebar → **Add plugin**, and paste the Release tarball URL:
 
    ```
@@ -289,7 +289,7 @@ DSH 0.3.x and 0.4.x are supported (`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`,
 3. **CLI (prefer non-desktop profiles)**: `dsh plugin --profile <name> add <spec>`; for a source checkout use `link:$PWD` (pnpm 11 has no `--link`). DSH 0.4.0-alpha.1's bundled Desktop CLI also accepts the `desktop` profile after the app is fully quit, but the Plugins page is preferred so a running Desktop and the CLI never modify one profile concurrently.
 4. **In-page update**: the Session Manager page has a **Check for updates** action for **Release tarball / Git / local `link:`** installs; it confirms in-page and polls progress. Keep DSH running during the update. Starting with v0.5.1 it checks only the dedicated new-kernel Release repository. Those sources update through a verified GitHub Release tarball; its exact `engines.dsh` declaration is verified before removal, followed by `removeBundle` → `installBundle` → read-back verification, with restore-on-failure from the previous release tarball. **An npm registry copy is deliberately not replaced by this in-page flow**: it reports that the update belongs on the DSH plugin page, so its registry dependency and future one-click update stay intact. The v0.5.2 and earlier updaters reject 1.0.0's changed dual-kernel declaration; upgrade once to 1.0.0 through the DSH plugin page (npm) or a pinned npm/Release package.
 
-   **Upgrading from 0.5.2 (GitHub tarball install):** the DSH Plugins page has no update for that source. Remove the old `dsh-archived-manager` 0.5.2 in **Plugins**, then install `dsh-archived-manager@1.0.1` once from npm. Session logs, archive registrations, Recently Deleted, settings and migration state are kept. The old v0.5.2 in-page updater rejects 1.0.0's widened `engines.dsh` declaration by design; do not use it to cross this release.
+   **Upgrading from 0.5.2 (GitHub tarball install):** the DSH Plugins page has no update for that source. Remove the old `dsh-archived-manager` 0.5.2 in **Plugins**, then install `dsh-archived-manager@1.0.2` once from npm. Session logs, archive registrations, Recently Deleted, settings and migration state are kept. The old v0.5.2 in-page updater rejects 1.0.0's widened `engines.dsh` declaration by design; do not use it to cross this release.
 
 ### 🔍 When to Use This Plugin (For Users & AI Agents)
 
