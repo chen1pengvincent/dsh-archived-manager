@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.6.0 (2026-12-25)
+
+DSH 0.4.0-alpha.1 compatibility and npm one-click update path. Supports
+DSH 0.3.x and 0.4.x (`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`,
+0.3.0-rc.1 through <0.5.0).
+
+### Added
+- DSH 0.4 workspace v3 support: a workspace owns its directories in its
+  default environment, so listing and re-attachment now read
+  `environments[defaultEnvironmentId].resources` and keep the legacy
+  `Workspace.path` fallback for DSH 0.3.x.
+- A session's own workspace accounting (`resolveBySession`) outranks its
+  recorded directory for the listed workspace, and re-attachment also finds a
+  workspace through secondary environment directories when `resolveByPath`
+  only knows the main one.
+- A trash entry captures the Session's owner Workspace id before the move
+  detaches it. Restore re-attaches to that exact owner even when several
+  Workspaces share one directory or the session works in a secondary folder;
+  it never guesses a different Workspace from the path. Old trash entries
+  without an owner id retain the path fallback, including when the directory no
+  longer exists and `resolveByPath` rejects.
+- Optional capabilities are re-probed when read: the DSH 0.4 workspace
+  registry finishes opening after web-server plugins can be applied, so the
+  frozen activation-time snapshot falsely reported it unavailable.
+- `clearRegistry` also detaches a DSH 0.4 ghost account hidden by the
+  `sessionIds` getter, and list lookup no longer labels an intentionally
+  ungrouped 0.4 Session as belonging to a Workspace merely because its cwd
+  matches a directory.
+- npm registry distribution as `dsh-archived-manager`. Once installed from
+  npm, DSH's Plugins page shows newer npm releases with its own Update action.
+  The plugin's in-page updater now leaves registry copies to the host page so
+  their registry source and future one-click updates survive; Release-tarball,
+  Git and local `link:` installs keep the verified-tarball update/restore flow.
+  A registry-sourced row now has a proper source label, and the refusal keeps
+  its actionable message and 409 status over HTTP.
+
+### Upgrading
+- DSH 0.3.x and 0.4.x both accept this release. DSH < 0.3.0-rc.1 stays on
+  the preserved v0.4.5 release.
+- The current GitHub-tarball install of 0.5.2 is not an npm source, so the DSH
+  Plugins page shows no update for it. Remove it in **Plugins**, then install
+  `dsh-archived-manager@0.6.0` once from npm (or a pinned Release package).
+  Session data is not removed by the uninstall/reinstall.
+- v0.5.2 and earlier in-page updaters verify an exact `engines.dsh` string and
+  reject this release's widened declaration by design; do not cross versions
+  with them.
+- No plugin state format change; DSH 0.4's workspace storage v3 is read through
+  the public workspace registry and is never rewritten directly by this plugin.
+
 ## 0.5.2 (2026-12-18)
 
 DSH 0.3.0-rc.4 regression and architecture-governance release. The

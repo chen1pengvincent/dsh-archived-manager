@@ -35,7 +35,7 @@ if (!range) {
   console.error('FAIL precondition: package.json has no engines.dsh');
   process.exit(2);
 }
-const dshVersion = options.dsh ?? installedDshVersion(app) ?? '0.3.0-rc.4';
+const dshVersion = options.dsh ?? installedDshVersion(app) ?? '0.4.0-alpha.1';
 const engineCheck = satisfiesDshRange(range, dshVersion);
 if (!engineCheck.ok) {
   console.error(`FAIL compatibility: engines.dsh=${range} excludes DSH ${dshVersion} (${engineCheck.reason})`);

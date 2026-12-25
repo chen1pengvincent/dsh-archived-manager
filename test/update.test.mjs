@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { createUpdater } from '../lib/updater/job.js';
-import { PACKAGE_NAME, REPOSITORY, compareVersions, validateRelease, verifyPackage } from '../lib/updater/releases.js';
+import { PACKAGE_NAME, REPOSITORY, UPDATE_DSH_RANGE, compareVersions, validateRelease, verifyPackage } from '../lib/updater/releases.js';
+import { UpdateError, describeError } from '../lib/contracts/errors.js';
+import { httpStatus } from '../lib/contracts/codes.js';
 
 const REGISTRY = Symbol.for('dsh-archived-manager.update-jobs.v1');
 const registry = () => globalThis[REGISTRY];
@@ -32,7 +34,7 @@ function tar(files, types = {}) {
 function release(version, id, overrides = {}) {
   const origin = 'https://github.com/chen1pengvincent/dsh-archived-manager-dsh03';
   const bytes = tar({
-    'package/package.json': { name: PACKAGE_NAME, version, main: 'lib/index.js', engines: { dsh: '^0.3.0-rc.1' }, dsh: { bundle: { patch: './cordis.patch.yml' } }, ...overrides },
+    'package/package.json': { name: PACKAGE_NAME, version, main: 'lib/index.js', engines: { dsh: UPDATE_DSH_RANGE }, dsh: { bundle: { patch: './cordis.patch.yml' } }, ...overrides },
     'package/lib/index.js': 'export const fixture = true;',
     'package/cordis.patch.yml': '- insert: []',
   });
@@ -234,7 +236,7 @@ test('package identity and traversal are rejected before installation', () => {
 });
 
 test('tar path aliases and PAX size override cannot make unpacking differ from preflight', () => {
-  const manifest = { name: PACKAGE_NAME, version: '0.5.1', main: 'lib/index.js', engines: { dsh: '^0.3.0-rc.1' }, dsh: { bundle: { patch: './cordis.patch.yml' } } };
+  const manifest = { name: PACKAGE_NAME, version: '0.5.1', main: 'lib/index.js', engines: { dsh: UPDATE_DSH_RANGE }, dsh: { bundle: { patch: './cordis.patch.yml' } } };
   const files = { 'package/package.json': manifest, 'package/lib/index.js': 'export {};', 'package/cordis.patch.yml': '- insert: []' };
   const checked = (bytes) => ({ ...validateRelease(release('0.5.1', 30).raw), size: bytes.length, digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}` });
   for (const alias of ['package//package.json', 'package/PACKAGE.JSON']) {
@@ -427,27 +429,46 @@ test('an interrupted installation with no package stays failed and is never repe
   assert.equal((await f.status()).job.phase, 'failed', 'the survivor status route still answers');
 });
 
-test('registry and git installs update through the verified release tarball, never updateBundle', async (t) => {
-  for (const source of [`${PACKAGE_NAME}@0.5.0`, `github:${REPOSITORY}#v0.5.0`]) {
-    const f = await fixture(t, { updateBundle: true });
-    f.row = { ...f.row, source, update: source.startsWith('github:') ? undefined : 'registry' };
-    const prepared = await f.prepare();
-    assert.equal(prepared.confirmation.strategy, 'tarball', `strategy for ${source}`);
-    await f.start(prepared);
-    const settled = await until(() => f.status(), (view) => view.job && view.job.phase === 'installed' && !view.job.busy);
-    assert.equal(settled.job.installedVersion, '0.5.1');
-    assert.equal(settled.job.application, 'applied');
-    assert.deepEqual(f.operations, ['remove', 'install'], 'verified remove + install, no public updateBundle call');
-    assert.equal(settled.job.error, null);
-    // The installed release tarball remains a verified release source for a later update.
-    assert.equal(settled.job.targetVersion, '0.5.1');
-    assert.ok(!f.operations.includes('update-bundle'));
-  }
-});
-
-test('a registry install can restore the previous verified release after a failed install', async (t) => {
+test('a registry install stays on npm and defers to the DSH plugin page instead of rewriting its source', async (t) => {
   const f = await fixture(t, { updateBundle: true });
   f.row = { ...f.row, source: `${PACKAGE_NAME}@0.5.0`, update: 'registry' };
+  const status = await f.status();
+  assert.equal(status.sourceKind, 'registry');
+  assert.equal(status.canUpdate, false);
+  assert.match(status.capabilityReason, /插件/);
+  const checked = await f.updater.check();
+  assert.equal(checked.release.version, '0.5.1');
+  assert.equal(checked.canUpdate, false);
+  await assert.rejects(f.prepare(), /npm|插件/);
+  assert.deepEqual(f.operations, []);
+  assert.equal(f.row.version, '0.5.0');
+  assert.equal(f.row.source, `${PACKAGE_NAME}@0.5.0`);
+});
+
+test('the registry-host refusal keeps its actionable message and update status over the wire', () => {
+  const error = new UpdateError('registry-host', '当前版本从 npm 安装。请在 DSH 插件页更新。');
+  assert.deepEqual(describeError(error), { code: 'registry-host', message: error.message });
+  assert.equal(httpStatus('registry-host'), 409);
+});
+
+test('git installs update through the verified release tarball, never updateBundle', async (t) => {
+  const f = await fixture(t, { updateBundle: true });
+  f.row = { ...f.row, source: `github:${REPOSITORY}#v0.5.0` };
+  const prepared = await f.prepare();
+  assert.equal(prepared.confirmation.strategy, 'tarball', 'strategy for git source');
+  await f.start(prepared);
+  const settled = await until(() => f.status(), (view) => view.job && view.job.phase === 'installed' && !view.job.busy);
+  assert.equal(settled.job.installedVersion, '0.5.1');
+  assert.equal(settled.job.application, 'applied');
+  assert.deepEqual(f.operations, ['remove', 'install'], 'verified remove + install, no public updateBundle call');
+  assert.equal(settled.job.error, null);
+  // The installed release tarball remains a verified release source for a later update.
+  assert.equal(settled.job.targetVersion, '0.5.1');
+  assert.ok(!f.operations.includes('update-bundle'));
+});
+
+test('a release install can restore the previous verified release after a failed install', async (t) => {
+  const f = await fixture(t, { updateBundle: true });
   const prepared = await f.prepare();
   f.failInstall = true;
   await f.start(prepared);

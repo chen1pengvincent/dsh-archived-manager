@@ -12,7 +12,7 @@ const failures = [];
 const rows = [];
 const record = (name, ok, detail) => { rows.push({ name, ok, detail }); if (!ok) failures.push(name); };
 const EXPECTED_REPOSITORY = 'chen1pengvincent/dsh-archived-manager-dsh03';
-const EXPECTED_DSH = '^0.3.0-rc.1';
+const EXPECTED_DSH = '^0.3.0-rc.1 || ^0.4.0-alpha.1';
 
 function latestArtifact() {
   const path = join(LOCAL_BUILDS, 'artifacts.jsonl');

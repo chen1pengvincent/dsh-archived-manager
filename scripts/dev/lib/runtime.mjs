@@ -128,24 +128,30 @@ export function compareSemver(a, b) {
 }
 
 /**
- * Whether a version satisfies the caret range this plugin declares
- * (`^0.3.0-rc.1`). Only the caret form is used by this repository; any other
- * range is reported as unsupported so `pack.mjs` fails closed.
+ * Whether a version satisfies an `||`-separated list of caret ranges, such as
+ * this plugin's `^0.3.0-rc.1 || ^0.4.0-alpha.1`. Only caret alternatives are
+ * used by this repository; any other form is reported as unsupported so
+ * `pack.mjs` fails closed.
  */
 export function satisfiesDshRange(range, version) {
-  const match = /^\^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(String(range ?? '').trim());
-  if (!match) return { ok: false, reason: `unsupported engines.dsh range: ${range}` };
-  const base = `${match[1]}.${match[2]}.${match[3]}${match[4] ? `-${match[4]}` : ''}`;
   const parsed = parseSemver(version);
   if (!parsed) return { ok: false, reason: `invalid DSH version: ${version}` };
-  if (Number(match[1]) === 0) {
-    // Caret below 1.0 pins the minor series and accepts prereleases/patches at
-    // or above the lower bound inside that series.
-    if (parsed.major !== 0 || parsed.minor !== Number(match[2])) return { ok: false, reason: `${version} is outside ${range}` };
-    if (compareSemver(version, base) < 0) return { ok: false, reason: `${version} is below ${range}` };
+  const alternatives = String(range ?? '').trim().split('||').map((value) => value.trim()).filter(Boolean);
+  if (alternatives.length === 0) return { ok: false, reason: `unsupported engines.dsh range: ${range}` };
+  for (const alternative of alternatives) {
+    const match = /^\^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(alternative);
+    if (!match) return { ok: false, reason: `unsupported engines.dsh range: ${range}` };
+    const base = `${match[1]}.${match[2]}.${match[3]}${match[4] ? `-${match[4]}` : ''}`;
+    if (Number(match[1]) === 0) {
+      // Caret below 1.0 pins the minor series and accepts prereleases/patches at
+      // or above the lower bound inside that series.
+      if (parsed.major !== 0 || parsed.minor !== Number(match[2])) continue;
+      if (compareSemver(version, base) < 0) continue;
+      return { ok: true };
+    }
+    if (parsed.major !== Number(match[1])) continue;
+    if (compareSemver(version, base) < 0) continue;
     return { ok: true };
   }
-  if (parsed.major !== Number(match[1])) return { ok: false, reason: `${version} is outside ${range}` };
-  if (compareSemver(version, base) < 0) return { ok: false, reason: `${version} is below ${range}` };
-  return { ok: true };
+  return { ok: false, reason: `${version} is outside ${range}` };
 }

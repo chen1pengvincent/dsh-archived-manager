@@ -124,6 +124,53 @@ test('list reports titles, last-used time, directory size and a null archive tim
   assert.deepEqual(await timesOf(manager), { [A]: null, [B]: null });
 });
 
+test('list resolves a DSH 0.4 workspace through its default environment when the record has no legacy path', async (t) => {
+  const home = await makeHome([A]);
+  const { ctx, entity, registry } = fakeCtx(home, [A]);
+  delete entity.path;
+  entity.defaultEnvironmentId = 'env-1';
+  registry.environments = {
+    get: (id) => id === 'env-1'
+      ? { id, resources: [{ kind: 'dir', path: '/tmp/proj' }, { kind: 'dir', path: '/tmp/proj-extra' }] }
+      : undefined,
+  };
+  registry.resolveBySession = (id) => id === A ? entity : undefined;
+  const manager = createManager(ctx);
+  const report = await manager.list();
+  const item = report.items.find((entry) => entry.id === A);
+  assert.deepEqual(item.workspace, { id: 'ws-1', title: '工作', path: '/tmp/proj' });
+});
+
+test('hide records the DSH 0.4 workspace owner and restore reattaches to that exact owner', async (t) => {
+  const home = await makeHome([A]);
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const { ctx, entity, registry } = fakeCtx(home, [A]);
+  delete entity.path;
+  entity.defaultEnvironmentId = 'env-1';
+  registry.environments = {
+    get: (id) => id === 'env-1'
+      ? { id, resources: [{ kind: 'dir', path: '/tmp/proj' }, { kind: 'dir', path: '/tmp/proj-extra' }] }
+      : undefined,
+  };
+  registry.get = (id) => id === entity.id ? entity : undefined;
+  registry.resolveBySession = (id) => entity.sessionIds.includes(id) ? entity : undefined;
+  const manager = createManager(ctx);
+  const [hidden] = await manager.hide([A]);
+  assert.equal(hidden.ok, true);
+  assert.equal(entity.sessionIds.includes(A), false, 'the trash move detached the session from its workspace');
+  const [batch] = await fs.readdir(join(home, 'archived-manager', 'trash'));
+  const manifest = JSON.parse(await fs.readFile(join(home, 'archived-manager', 'trash', batch, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.entries[0].workspaceId, 'ws-1');
+  assert.equal(manifest.entries[0].workspacePath, '/tmp/proj');
+  const removed = await manager.listRemoved();
+  assert.deepEqual(removed[0].workspace, { id: 'ws-1', title: '工作', path: '/tmp/proj' },
+    'the trash row resolves its recorded owner by id after the workspace accounting was cleared');
+  const [restored] = await manager.restore(removed);
+  assert.equal(restored.ok, true);
+  assert.equal(restored.workspaceAttached, true);
+  assert.equal(entity.sessionIds.includes(A), true);
+});
+
 test('a session archived after the first run gets an observation timestamp', async () => {
   const home = await makeHome([A, B]);
   const { ctx, state } = fakeCtx(home, [A, B]);

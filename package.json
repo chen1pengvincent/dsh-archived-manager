@@ -1,7 +1,7 @@
 {
   "name": "dsh-archived-manager",
-  "version": "0.5.2",
-  "description": "DSH (DeepSeek Harness) 会话归档与回收站清理插件：搜索/筛选/排序已归档会话、还原到侧边栏、移入最近删除（回收站）、彻底删除并连带清理会话无头投影缓存记录、附件占用统计、检测宿主文件占用并支持重启后手动续删。Manage archived sessions with native unarchive, recoverable Recently Deleted trash, permanent purge, identity-checked projection-cache cleanup, file-lock diagnostics, resumable pending deletions, retained-worktree warnings, and scheduled retention. Requires DSH 0.3.x (engines.dsh ^0.3.0-rc.1); not compatible with DSH < 0.3.0.",
+  "version": "0.6.0",
+  "description": "DSH (DeepSeek Harness) 会话归档与回收站清理插件：搜索/筛选/排序已归档会话、还原到侧边栏、移入最近删除（回收站）、彻底删除并连带清理会话无头投影缓存记录、附件占用统计、检测宿主文件占用并支持重启后手动续删。Manage archived sessions with native unarchive, recoverable Recently Deleted trash, permanent purge, identity-checked projection-cache cleanup, file-lock diagnostics, resumable pending deletions, retained-worktree warnings, and scheduled retention. Supports DSH 0.3.x and 0.4.x (engines.dsh ^0.3.0-rc.1 || ^0.4.0-alpha.1); not compatible with DSH < 0.3.0-rc.1.",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -76,7 +76,7 @@
   },
   "engines": {
     "node": ">=24",
-    "dsh": "^0.3.0-rc.1"
+    "dsh": "^0.3.0-rc.1 || ^0.4.0-alpha.1"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
