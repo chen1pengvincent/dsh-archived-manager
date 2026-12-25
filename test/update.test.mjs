@@ -439,16 +439,17 @@ test('a registry install stays on npm and defers to the DSH plugin page instead 
   const checked = await f.updater.check();
   assert.equal(checked.release.version, '0.5.1');
   assert.equal(checked.canUpdate, false);
-  await assert.rejects(f.prepare(), /npm|插件/);
+  await assert.rejects(f.prepare(), (error) => { assert.equal(error.code, 'registry-host'); assert.match(error.message, /npm|插件/); return true; });
   assert.deepEqual(f.operations, []);
   assert.equal(f.row.version, '0.5.0');
   assert.equal(f.row.source, `${PACKAGE_NAME}@0.5.0`);
 });
 
-test('the registry-source refusal keeps its actionable message and update status over the wire', () => {
-  const error = new UpdateError('source', '当前版本从 npm 安装。请在 DSH 插件页更新。');
-  assert.deepEqual(describeError(error), { code: 'source', message: error.message });
-  assert.equal(httpStatus('source'), 409);
+test('the registry-host refusal keeps its actionable message and update status over the wire', () => {
+  const error = new UpdateError('registry-host', '当前版本从 npm 安装。请在 DSH 插件页更新。');
+  assert.deepEqual(describeError(error), { code: 'registry-host', message: error.message });
+  assert.equal(httpStatus('registry-host'), 409);
+  assert.notEqual(httpStatus('registry-host'), undefined);
 });
 
 test('git installs update through the verified release tarball, never updateBundle', async (t) => {

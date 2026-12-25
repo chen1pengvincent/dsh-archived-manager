@@ -10,7 +10,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 	var useEffect = React.useEffect;
 
 	var API = "/archived-manager";
-	var CLIENT_VERSION = "1.0.0";
+	var CLIENT_VERSION = "1.0.1";
 	var MAX_BATCH = 200;
 	var GUIDE_CODES = ["restart-required", "running", "occupied", "occupancy-unavailable"];
 	var LANG = typeof navigator !== "undefined" && navigator.language ? String(navigator.language).toLowerCase() : "";
@@ -163,6 +163,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		pendingUpdate: "更新待生效",
 		localSource: "本地源码",
 		releaseSource: "GitHub 发布版",
+		registrySource: "npm 安装",
 		unknownSource: "来源未确认",
 		missingSource: "插件未安装",
 		updateTo: "更新到 v{version}",
@@ -329,6 +330,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		errUpdateBusy: "已有更新正在处理，请等待完成",
 		errUpdateState: "当前更新状态不允许此操作，请重新核对安装状态",
 		errUpdateExpired: "更新确认已过期，请重新准备更新",
+		errUpdateRegistryHost: "此版本从 npm 安装，请在 DSH 的「插件 → 会话管理」详情页更新",
 	};
 
 	/* --- English dictionary ------------------------------------------- */
@@ -474,6 +476,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		pendingUpdate: "Update pending activation",
 		localSource: "Local source",
 		releaseSource: "GitHub release",
+		registrySource: "npm install",
 		unknownSource: "Unknown source",
 		missingSource: "Not installed",
 		updateTo: "Update to v{version}",
@@ -640,6 +643,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		errUpdateBusy: "Another update is already in progress",
 		errUpdateState: "The update state does not allow this action; review the installation state again",
 		errUpdateExpired: "The update confirmation expired; prepare the update again",
+		errUpdateRegistryHost: "Installed from npm; use the update action on the DSH plugin page",
 	};
 
 	var STR = ZH ? STR_ZH : STR_EN;
@@ -898,6 +902,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 			target: "errUpdateState",
 			link: "errUpdateState",
 			"link-confirmation": "errUpdateState",
+			"registry-host": "errUpdateRegistryHost",
 			"stop-profile": "errUpdateState",
 			"bundle-in-use": "errUpdateState",
 		};
@@ -2719,7 +2724,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 		function versionPanel() {
 			var mismatch = update && ((update.runtimeVersion && update.runtimeVersion !== CLIENT_VERSION) || (update.installedVersion && update.installedVersion !== CLIENT_VERSION));
 			var source = update && update.sourceKind;
-			var sourceText = source === "link" ? tr("localSource") : source === "release" ? tr("releaseSource") : source === "missing" ? tr("missingSource") : tr("unknownSource");
+			var sourceText = source === "link" ? tr("localSource") : source === "release" ? tr("releaseSource") : source === "registry" ? tr("registrySource") : source === "missing" ? tr("missingSource") : tr("unknownSource");
 			var release = update && update.release;
 			var currentVersion = "v" + CLIENT_VERSION;
 			var version = mismatch ? tr("pendingUpdate") : currentVersion;
@@ -2750,7 +2755,7 @@ window.__ModuleLoader__.load({ id: "dsh-archived-manager", factory: (require) =>
 						release.htmlUrl && /^https:\/\/github\.com\/chen1pengvincent\/dsh-archived-manager\/releases\//.test(release.htmlUrl) ? h("a", { key: "notes", href: release.htmlUrl, target: "_blank", rel: "noopener noreferrer" }, tr("releaseNotes")) : null,
 						update.checkedAt ? h("div", { key: "checked", className: "am-help" }, tr("checkedAt") + " " + fmtTime(typeof update.checkedAt === "number" ? update.checkedAt : Date.parse(update.checkedAt))) : null,
 						(source === "link" || update.relation === "newer") && update.relation !== "older" ? button("install", updatePhase === "preparing" ? tr("updatePreparing") : source === "link" ? tr("switchRelease") : tr("updateTo", { version: release.version }), prepareUpdate, locked || !update.canUpdate || updatePhase !== "") : null,
-						!update.canUpdate && update.capabilityReason ? h("div", { key: "reason", className: "am-help" }, hostDetail(update.capabilityReason)) : null
+						!update.canUpdate && update.capabilityReason ? h("div", { key: "reason", className: "am-help" }, source === "registry" && !update.capabilityIssue ? tr("errUpdateRegistryHost") : hostDetail(update.capabilityReason)) : null
 					]) : null,
 					update && update.job ? h("div", { key: "jobPhase", className: "am-update-result" }, [
 						h("div", { key: "phase", role: "status" }, updatePhaseText(update.job.phase)),

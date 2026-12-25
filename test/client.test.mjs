@@ -1159,10 +1159,10 @@ test('list refresh stores quarantine warnings returned alongside known entries',
 });
 
 test('version details toggle shares the version row and exposes its keyboard-accessible disclosure state', async () => {
-  const render = await pageRenderer(pageValues({ 19: { runtimeVersion: '1.0.0', installedVersion: '1.0.0', sourceKind: 'link', busy: false } }));
+  const render = await pageRenderer(pageValues({ 19: { runtimeVersion: '1.0.1', installedVersion: '1.0.1', sourceKind: 'link', busy: false } }));
   let tree = render();
   const line = findByClass(tree, 'am-version-line');
-  assert.ok(textOf(line).includes('v1.0.0'));
+  assert.ok(textOf(line).includes('v1.0.1'));
   const toggle = buttonNamed(line, '版本详情');
   assert.notEqual(toggle, undefined, 'the disclosure button is on the version row');
   assert.equal(toggle.props.type, 'button');
@@ -1173,8 +1173,8 @@ test('version details toggle shares the version row and exposes its keyboard-acc
   tree = render();
   const panel = findByClass(tree, 'am-version-details');
   assert.equal(panel.props.id, toggle.props['aria-controls']);
-  assert.ok(textOf(panel).includes('页面版本：v1.0.0'));
-  assert.ok(textOf(panel).includes('服务版本：1.0.0'));
+  assert.ok(textOf(panel).includes('页面版本：v1.0.1'));
+  assert.ok(textOf(panel).includes('服务版本：1.0.1'));
   assert.equal(buttonNamed(tree, '版本详情').props['aria-expanded'], true);
   buttonNamed(tree, '版本详情').props.onClick(event());
   assert.equal(findByClass(render(), 'am-version-details'), undefined);
@@ -2368,4 +2368,111 @@ test('a stale entry cannot starve later pending batches and only its exact remin
   assert.equal(render.state[27].length, 200);
   assert.equal(render.state[29], null);
   assert.ok(buttonNamed(render(), '重新检测 200 个已归档会话'));
+});
+
+test('registry install source renders the npm label and localized plugin-page guidance in zh and en', async () => {
+  const notice = '当前版本从 npm 安装。请在 DSH 的「插件 → 会话管理」详情页点击「更新」，以保留 npm 安装来源与后续一键更新能力。';
+  const baseStatus = {
+    ok: true, runtimeVersion: '1.0.1', installedVersion: '1.0.1', sourceKind: 'registry', busy: false,
+    canUpdate: false, capabilityReason: notice, job: null, checkedAt: 1793900000000,
+  };
+  // Latest case (same): label + guidance, no false "unknown source" and no raw CJK omission text.
+  for (const [locale, expectedSource, expectedGuide, forbidden] of [
+    ['zh', 'npm 安装', '此版本从 npm 安装，请在 DSH 的「插件 → 会话管理」详情页更新', '来源未确认'],
+    ['en', 'npm install', 'Installed from npm; use the update action on the DSH plugin page', 'Unknown source'],
+  ]) {
+    const extras = locale === 'en' ? { locale, navigator: 'en-US' } : { locale };
+    const status = { ...baseStatus, relation: 'same', release: { id: 101, version: '1.0.1', htmlUrl: 'https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/tag/v1.0.1' } };
+    const render = await pageRenderer(pageValues({ 18: 'version', 19: status }), extras);
+    const panel = findByClass(render(), 'am-version-details');
+    assert.notEqual(panel, undefined);
+    const text = textOf(panel);
+    assert.ok(text.includes(expectedSource), text);
+    assert.ok(text.includes(expectedGuide), text);
+    assert.equal(text.includes(forbidden), false, text);
+    assert.equal(text.includes('宿主返回的详细信息未随当前语言提供') || text.includes('Detailed host information is not available'), false, text);
+  }
+
+  // Newer release case: update button stays disabled with the exact original class, and clicking it cannot trigger prepare.
+  const calls = [];
+  const statusNewer = { ...baseStatus, relation: 'newer', release: { id: 102, version: '1.0.2', htmlUrl: 'https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/tag/v1.0.2' } };
+  const zhRender = await pageRenderer(pageValues({ 18: 'version', 19: statusNewer }), {
+    fetch: (url) => { calls.push(url); return response(statusNewer); },
+  });
+  const installBtn = buttonNamed(zhRender(), '更新到 v1.0.2');
+  assert.notEqual(installBtn, undefined);
+  assert.equal(installBtn.props.disabled, true);
+  assert.equal(installBtn.props.className, 'am-btn');
+  installBtn.props.onClick(event());
+  await tick();
+  assert.deepEqual(calls, [], 'disabled npm-source update button must never send prepare or status requests');
+  assert.ok(textOf(zhRender()).includes('此版本从 npm 安装，请在 DSH 的「插件 → 会话管理」详情页更新'));
+});
+
+test('registry source never masks a host-level capabilityIssue when one is present', async () => {
+  const issueText = '状态目录迁移尚未完成或需要人工核对，暂不能在线更新插件；请先处理迁移提示并重启 DSH。';
+  const status = {
+    ok: true, runtimeVersion: '1.0.1', installedVersion: '1.0.1', sourceKind: 'registry', busy: false,
+    canUpdate: false, capabilityIssue: issueText, capabilityReason: issueText, relation: 'same',
+    release: { id: 101, version: '1.0.1', htmlUrl: 'https://example.test' }, job: null,
+  };
+  const panel = findByClass((await pageRenderer(pageValues({ 18: 'version', 19: status }), { locale: 'zh' }))(), 'am-version-details');
+  const text = textOf(panel);
+  assert.ok(text.includes(issueText), text);
+  assert.equal(text.includes('此版本从 npm 安装，请在 DSH 的「插件 → 会话管理」详情页更新'), false, text);
+});
+
+test('non-registry sources keep the exact pre-existing labels and hostDetail behavior', async () => {
+  for (const [kind, zhLabel, enLabel] of [
+    ['link', '本地源码', 'Local source'],
+    ['release', 'GitHub 发布版', 'GitHub release'],
+    ['git', '来源未确认', 'Unknown source'],
+    ['unknown', '来源未确认', 'Unknown source'],
+  ]) {
+    const status = {
+      ok: true, runtimeVersion: '1.0.1', installedVersion: '1.0.1', sourceKind: kind, busy: false,
+      canUpdate: false, capabilityReason: '宿主返回的中文原因', relation: 'same',
+      release: { id: 101, version: '1.0.1', htmlUrl: 'https://example.test' }, job: null,
+    };
+    const zhPanel = findByClass((await pageRenderer(pageValues({ 18: 'version', 19: status }), { locale: 'zh' }))(), 'am-version-details');
+    assert.ok(textOf(zhPanel).includes(zhLabel), `${kind} zh: ${textOf(zhPanel)}`);
+    assert.ok(textOf(zhPanel).includes('宿主返回的中文原因'), `${kind} zh capabilityReason must still use hostDetail`);
+
+    const enPanel = findByClass((await pageRenderer(pageValues({ 18: 'version', 19: status }), { locale: 'en', navigator: 'en-US' }))(), 'am-version-details');
+    assert.ok(textOf(enPanel).includes(enLabel), `${kind} en: ${textOf(enPanel)}`);
+    assert.ok(textOf(enPanel).includes('Detailed host information is not available in this language'), `${kind} en hostDetail omission unchanged`);
+  }
+});
+
+test('a registry-host refusal from prepare renders localized copy in zh and en rather than generic state text', async () => {
+  const hostMsg = '当前版本从 npm 安装。请在 DSH 的「插件 → 会话管理」详情页点击「更新」，以保留 npm 安装来源与后续一键更新能力。';
+  for (const [locale, expected, forbidden] of [
+    ['zh', '此版本从 npm 安装，请在 DSH 的「插件 → 会话管理」详情页更新', '当前更新状态不允许此操作'],
+    ['en', 'Installed from npm; use the update action on the DSH plugin page', 'The update state does not allow this action'],
+  ]) {
+    const status = {
+      ok: true, runtimeVersion: '1.0.1', installedVersion: '1.0.1', sourceKind: 'release', relation: 'newer',
+      canUpdate: true, release: { id: 101, version: '1.0.2', htmlUrl: 'https://example.test' }, job: null, busy: false,
+    };
+    const extras = {
+      ...(locale === 'en' ? { locale, navigator: 'en-US' } : { locale }),
+      window: { location: { origin: 'http://localhost:3119' } },
+      fetch: (url) => {
+        if (url.endsWith('/update/prepare')) return response({ error: hostMsg, code: 'registry-host' }, 409);
+        if (url.endsWith('/update/status')) return response(status);
+        throw new Error('unexpected fetch: ' + url);
+      },
+    };
+    const render = await pageRenderer(pageValues({ 18: 'version', 19: status }), extras);
+    const btn = buttonNamed(render(), locale === 'en' ? 'Update to v1.0.2' : '更新到 v1.0.2');
+    assert.notEqual(btn, undefined);
+    btn.props.onClick(event());
+    await tick();
+    const warning = findByClass(render(), 'am-warning-text');
+    assert.notEqual(warning, undefined);
+    const wText = textOf(warning);
+    assert.ok(wText.includes(expected), `${locale}: ${wText}`);
+    assert.equal(wText.includes(forbidden), false, `${locale}: ${wText}`);
+    if (locale === 'en') assert.equal(/[\u4e00-\u9fff]/.test(wText), false, `en warning must not mix CJK: ${wText}`);
+  }
 });

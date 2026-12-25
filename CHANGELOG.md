@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.1 (2026-12-25)
+
+**仅修正 npm 安装来源的显示文案与对应更新提示，界面布局、样式、按钮和操作流程保持不变。**
+
+### 修复（经维护者确认的文案级修正）
+- 修复 1.0.0 从 npm 安装时版本详情把来源显示为「来源未确认」的问题：`sourceKind === 'registry'` 复用既有
+  `registrySource` 文案（`npm 安装` / `npm install`）。
+- registry 来源且不可在页内更新时，在同一个 `div.am-help` 节点上显示双语 `errUpdateRegistryHost`
+  （`此版本从 npm 安装，请在 DSH 的「插件 → 会话管理」详情页更新` / `Installed from npm; use the update action on the DSH plugin page`），
+  替代 1.0.0 中文提示经 `hostDetail` 处理后在英文界面显示「请查看系统日志」的误导文案；非 registry 来源仍走原 `hostDetail` 逻辑。
+- 后端 `prepare` 对 `registry` 副本恢复抛出专用 `registry-host` 错误码（HTTP 409），`codes.js` 与前端错误码映射同步恢复，
+  竞态直接调用更新接口时也能得到明确的双语引导而非通用状态错误；`canUpdate: false` 与 `status.capabilityReason` 保持不变。
+
+### 不变边界
+- `engines.dsh` 仍为 `^0.3.0-rc.1 || ^0.4.0-alpha.1`；DSH 0.4 工作区归属解析、实时能力探测、会话还原重连等 0.4 适配全部保留。
+- 其余前端代码、DOM 结构、class 名、样式和语言包文件均不变；非 npm 来源的更新流程不变。
+
+### 发布
+- npm `dsh-archived-manager@1.0.1`；主仓 Release `v1.0.1`（GitHub `Latest` 仍保留 `v0.4.5`）与
+  独立 Release 仓库 `dsh03` 增量 Release `v1.0.1`（既有 tag 与 Release 全部保留，供非 npm 安装页内更新与回滚校验使用）。
+
 ## 1.0.0 (2026-12-25)
 
 **新大版本，适用于 DSH 0.4.x（重点验证 0.4.0-alpha.1），并继续兼容 DSH 0.3.x**：
