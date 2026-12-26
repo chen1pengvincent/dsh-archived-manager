@@ -6,7 +6,7 @@
 [![Version](https://img.shields.io/badge/version-1.0.2-blue.svg)](./package.json)
 [![DSH](https://img.shields.io/badge/dsh-0.3.x%20%7C%200.4.x-0f172a.svg)](./package.json)
 [![Node Engine](https://img.shields.io/badge/node-%3E%3D24-0f172a.svg)](./package.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-green.svg)](./LICENSE)
 
 [中文说明](#中文说明) · [English](#english)
 
@@ -352,4 +352,4 @@ node scripts/dev/verify.mjs
 
 ## License
 
-[MIT](./LICENSE)
+[MITNC-1.1 (MIT + No Capture)](./LICENSE)
