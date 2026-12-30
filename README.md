@@ -35,13 +35,15 @@
 **固定 tarball 安装（v1.0.3 当前可用）**：使用下方固定地址（与插件内自更新通道一致）：
 
 ```bash
-dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v1.0.3/dsh-archived-manager-1.0.3.tgz
+dsh plugin --profile <profile> add https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v1.0.3/dsh-archived-manager-1.0.3.tgz
 ```
+
+> 把 `<profile>` 替换成你的 profile 名（例如 `desktop`）；桌面端优先使用插件页安装。
 
 **npm 注册表（npm 发布 1.0.3 后可安装并可在 DSH 插件详情页一键更新）**：在 **插件（Plugins）→ 添加插件** 输入 `dsh-archived-manager@1.0.3`（发布未满 24 小时时请带版本号，避免 pnpm 最短发布时间策略跳过最新版）；非 desktop profile 可用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-archived-manager@1.0.3
+dsh plugin --profile <profile> add dsh-archived-manager@1.0.3
 ```
 
 若 npm 上的 `dsh-archived-manager` 最新版仍是 1.0.2，请先使用上面的固定 tarball。npm 1.0.3 发布后，在 DSH 插件详情页即可一键更新。
@@ -49,7 +51,7 @@ dsh plugin --profile accept add dsh-archived-manager@1.0.3
 **旧内核（DSH < 0.3.0-rc.1）**：只使用 **v0.4.5** 固定安装包，不要安装 0.5.x / 0.6.x / 1.x：
 
 ```bash
-dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.4.5/dsh-archived-manager-0.4.5.tgz
+dsh plugin --profile <profile> add https://github.com/chen1pengvincent/dsh-archived-manager/releases/download/v0.4.5/dsh-archived-manager-0.4.5.tgz
 ```
 
 从 `0.5.2` 等旧版 tarball 安装升级：旧版页内更新器无法跨到 `1.x`，请在 DSH 插件管理中先移除旧条目，再按上方固定 tarball 安装一次（npm 1.0.3 可用后也可从 npm 安装；会话日志、回收站与设置均保留）。
@@ -147,7 +149,7 @@ dsh-archived-manager@1.0.3
 非 desktop 的自建 profile 也可用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-archived-manager@1.0.3
+dsh plugin --profile <profile> add dsh-archived-manager@1.0.3
 ```
 
 **从旧版 0.5.2（GitHub tarball 安装）升级**：在 DSH 的 **插件** 页移除旧的 `dsh-archived-manager` 0.5.2，再按上面的 npm 包名（1.0.3 发布后）或方式二的固定 tarball 安装 `dsh-archived-manager@1.0.3` 一次。旧版自带的「检查更新」会按设计拒绝 1.0.0 变更后的 `engines.dsh` 声明，不能用于跨版本；移除和重装不会删除会话日志、归档登记、回收站、设置或迁移状态。装好后，后续发布新版本即可在 DSH 插件详情页直接点「更新」。
@@ -170,9 +172,9 @@ pnpm），旧版 `dsh plugin add …` 缺少 `--profile` 会被拒绝：
 
 ```bash
 # 推荐：npm 注册表（后续在 DSH 插件页一键更新）
-dsh plugin --profile accept add dsh-archived-manager@1.0.3
+dsh plugin --profile <profile> add dsh-archived-manager@1.0.3
 # 或固定 GitHub Release tarball
-dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v1.0.3/dsh-archived-manager-1.0.3.tgz
+dsh plugin --profile <profile> add https://github.com/chen1pengvincent/dsh-archived-manager-dsh03/releases/download/v1.0.3/dsh-archived-manager-1.0.3.tgz
 ```
 
 #### 旧内核安装（DSH < 0.3.0-rc.1）
@@ -192,7 +194,7 @@ git clone https://github.com/chen1pengvincent/dsh-archived-manager.git
 cd dsh-archived-manager
 node --test test/*.test.mjs
 # pnpm 11 的 add 没有 --link；用 link: 协议（路径必须是绝对路径）
-dsh plugin --profile accept add "link:$PWD"
+dsh plugin --profile <profile> add "link:$PWD"
 ```
 
 桌面端本地目录调试请用插件管理的「添加本地目录/本地 tarball」入口（`plugin_manager action=install_bundle
