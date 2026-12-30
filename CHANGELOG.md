@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3 (2026-12-30)
+
+**兼容性修订（不改变界面、数据目录与迁移状态）：**
+
+- **DSH 0.4.0-rc.2 适配核对**：继续支持 DSH 0.3.0-rc.1 至 0.5.0 之前的内核（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`）。在 0.4.0-rc.2 上确认插件可加载并核对宿主契约：工作区 v3 的 `environments` 目录解析、`resolveBySession` 会话归属，以及更新流程的存活路由。29 项 0.4 升级项中涉及本插件的 `workspace-environment` 已有适配，`workspace-session-stop-session-ids` 不适用本插件。
+- **路由鉴权显式声明**：23 条 exact 路由与更新流程的 3 条存活路由均声明 `auth: 'required'`（该字段自 DSH 0.2.3-alpha.1 引入，默认即 required；本插件 engines 下界 0.3.0-rc.1 起完整支持），测试断言所有路由带此字段。Origin/Host 守卫与写操作的 `x-archived-manager` 校验不变。
+- **测试**：新增全部路由与存活路由的鉴权断言；客户端版本详情用例改为从 `package.json` 读取版本，避免后续版本升级再改测试。全量 322 项测试通过。
+- **发布**：版本 1.0.3；主仓 GitHub Release `Latest` 仍为 v0.4.5，新内核发布同步到 dsh03 独立 Release 仓库；npm 上的 1.0.3 由维护者单独发布（若 npm 尚未列出该版本，请使用固定 tarball）。
+
 ## 1.0.2 (2026-12-25)
 
 **代码、界面与交互内容与 1.0.1 完全相同**，仅将版本号从 1.0.1 调整为 1.0.2：

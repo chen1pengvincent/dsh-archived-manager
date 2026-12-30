@@ -68,6 +68,7 @@ test('the plugin entry registers all exact routes once webServer is available', 
   ]);
   for (const route of registered) {
     assert.equal(route.kind, 'exact');
+    assert.equal(route.auth, 'required', `${route.path} must require host authentication`);
     assert.equal(typeof route.handler, 'function');
   }
   // Update status/start/action are owned by the process-global job runtime and

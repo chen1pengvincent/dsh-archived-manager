@@ -71,6 +71,7 @@ async function fixture(t, config = {}) {
     getOrigin: () => origin,
     register: (route) => {
       assert.equal(routes.has(route.path), false, 'duplicate survivor route');
+      assert.equal(route.auth, 'required', 'survivor routes must require host authentication');
       routes.set(route.path, route);
       return () => routes.delete(route.path);
     },
